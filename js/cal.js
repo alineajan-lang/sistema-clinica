@@ -318,8 +318,8 @@
     drawer(c ? d.pacienteNome : "Nova consulta", body, '<button class="btn btn-ghost" data-act="closemodal">Fechar</button><button class="btn btn-primary" data-act="savecons" style="flex:1">' + (c ? "Salvar" : "Agendar") + "</button>");
     if (gestao) { fillPacotes(d.pacienteId, c ? c.pacoteId : "").catch(() => {}); updPaySum(); }
     aviso();
-    C.proxIds = new Set();
-    if (c) sb.from("agendamentos").select("id").eq("paciente_id", c.pacienteId).eq("profissional_id", c.profissionalId).gt("inicio", new Date(toISO(c.data, c.hora)).toISOString()).in("status", ["agendada", "confirmada"]).limit(300).then(r => { C.proxIds = new Set((r.data || []).map(x => x.id)); const n = C.proxIds.size, sx = $("proxSect"); if (n > 0 && $("fProx")) $("fProx").addEventListener("change", aviso); if (sx && n > 0) { sx.style.display = ""; $("fProxTxt").textContent = "Aplicar as mudanças também às próximas " + n + " " + (n === 1 ? "sessão marcada" : "sessões marcadas"); } }).catch(() => {});
+    C.proxIds = new Set(); C.proxLista = [];
+    if (c) sb.from("agendamentos").select("id,inicio").eq("paciente_id", c.pacienteId).eq("profissional_id", c.profissionalId).gt("inicio", new Date(toISO(c.data, c.hora)).toISOString()).in("status", ["agendada", "confirmada"]).order("inicio").limit(300).then(r => { if (!C.modal || C.modal.id !== c.id) return; C.proxLista = r.data || []; C.proxIds = new Set(C.proxLista.map(x => x.id)); const n = C.proxIds.size, sx = $("proxSect"); if (n > 0 && $("fProx")) $("fProx").addEventListener("change", aviso); if (sx && n > 0) { sx.style.display = ""; proxTxt(); } }).catch(() => {});
     const q = $("fPacQ"), sug = $("sug"); let t;
     q.addEventListener("input", () => { C.modal.pid = ""; clearTimeout(t); t = setTimeout(async () => {
       const txt = q.value.trim(); if (txt.length < 2) { sug.hidden = true; return; }
@@ -327,6 +327,7 @@
       sug.innerHTML = C.sugs.map(p => '<button type="button" data-act="pickpat" data-id="' + esc(p.id) + '">' + esc(p.nome) + " " + tagEmp(p.empresa_id) + "</button>").join("") + (C.sugs.some(p => norm(p.nome) === norm(txt)) || !ehGestao() ? "" : '<button type="button" data-act="pickpat" data-id="">+ Cadastrar “' + esc(txt) + "” como novo</button>"); sug.hidden = !sug.innerHTML; }, 250); });
     $("fServ").addEventListener("change", () => { const s = servs.find(x => norm(x.nome) === norm($("fServ").value)); if (s && !c) { $("fValor").value = s.valor_padrao; if (s.duracao_min) $("fDur").value = s.duracao_min; } });
     ["fPro", "fData", "fHora", "fDur", "fSt"].forEach(i => $(i) && $(i).addEventListener("change", aviso));
+    if ($("fSt")) $("fSt").addEventListener("change", proxTxt);
     ["fValor"].forEach(i => $(i) && $(i).addEventListener("input", updPaySum));
     ["fRep", "fRepN", "fData"].forEach(i => $(i) && ($(i).addEventListener("input", infoSerie), $(i).addEventListener("change", infoSerie)));
   }
@@ -431,6 +432,23 @@
     return bons.length ? " Também alterei as próximas " + bons.length + " " + (bons.length === 1 ? "sessão" : "sessões") + (ruins.length ? " (" + ruins.length + (ruins.length === 1 ? " ficou como estava" : " ficaram como estavam") + ", por choque de horário)." : ".") : "";
   }
   window.CAL_planejaProximas = planejaProximas;
+  // ---------- cancelar também as próximas sessões ----------
+  const nSess = n => n + " " + (n === 1 ? "sessão marcada" : "sessões marcadas");
+  function proxTxt() {
+    const n = (C.proxLista || []).length, el = $("fProxTxt"); if (!el || !n) return;
+    el.textContent = CANC(val("fSt")) ? "Cancelar também as próximas " + nSess(n) : "Aplicar as mudanças também às próximas " + nSess(n);
+  }
+  // Pergunta ANTES de gravar qualquer coisa: cancelar só esta consulta ou esta e as próximas marcadas
+  function decideCancProx(st) {
+    const L = C.proxLista || []; if (!CANC(st) || !C.modal || !C.modal.id || !L.length) return false;
+    if ($("fProx") && $("fProx").checked) return true;
+    return confirm("Esta consulta será cancelada.\n\nCancelar também as próximas " + nSess(L.length) + " deste paciente com este profissional (de " + fmtData(L[0].inicio) + " até " + fmtData(L[L.length - 1].inicio) + ")?\n\nOK = cancelar esta e as próximas\nCancelar = cancelar só esta");
+  }
+  async function cancelaProximas(st) {
+    const L = C.proxLista || [], ids = L.map(x => x.id); let n = 0;
+    for (let k = 0; k < ids.length; k += 100) { const ch = ids.slice(k, k + 100); await ok(sb.from("agendamentos").update({ status: st }).in("id", ch).in("status", ["agendada", "confirmada"])); n += ch.length; }
+    return n ? " Também cancelei as próximas " + n + " " + (n === 1 ? "sessão" : "sessões") + " (até " + fmtData(L[L.length - 1].inicio) + ")." : "";
+  }
   async function salvaCons(statusOverride) {
     const M = C.modal; if (!M) return;
     let msgF = "";
@@ -441,8 +459,9 @@
       const s0 = S.servs.find(x => norm(x.nome) === norm(val("fServ"))), ini0 = new Date(toISO(val("fData"), val("fHora"))), fim0 = new Date(ini0.getTime() + (Number(val("fDur")) || 60) * 60000);
       const base = { servico_id: s0 ? s0.id : null, inicio: ini0.toISOString(), fim: fim0.toISOString(), status: st0, valor: Number(val("fValor")) || 0, comentario: val("fObs") || null, modalidade: val("fMod") || "presencial" };
       if (M.id) {
-        const c0p = C.cons.find(x => x.id === M.id);
-        if (c0p && $("fProx") && $("fProx").checked) msgF += await salvaMaisProximas(c0p, { data: val("fData"), hora: val("fHora"), dur: val("fDur"), pro: c0p.profissionalId, servId: s0 ? s0.id : "", valor: val("fValor"), mod: val("fMod") || "presencial" }, base); else await ok(sb.from("agendamentos").update(base).eq("id", M.id));
+        const c0p = C.cons.find(x => x.id === M.id), cancP = decideCancProx(st0);
+        if (CANC(st0)) { await ok(sb.from("agendamentos").update(base).eq("id", M.id)); if (cancP) msgF += await cancelaProximas(st0); }
+        else if (c0p && $("fProx") && $("fProx").checked) msgF += await salvaMaisProximas(c0p, { data: val("fData"), hora: val("fHora"), dur: val("fDur"), pro: c0p.profissionalId, servId: s0 ? s0.id : "", valor: val("fValor"), mod: val("fMod") || "presencial" }, base); else await ok(sb.from("agendamentos").update(base).eq("id", M.id));
       } else {
         const pid0 = M.pid; if (!pid0) return toast("Escolha um paciente da sua lista (digite o nome e clique no resultado).", true);
         const sc0 = serieCfg(); let extra0 = [];
@@ -458,6 +477,7 @@
     const st = statusOverride || val("fSt") || "agendada";
     if (!CANC(st)) { const cf = conflito(M.id, val("fPro"), val("fData"), val("fHora"), val("fDur")); if (cf) { aviso(); return toast("Horário já ocupado para este profissional.", true); } }
     const pags = readPays().filter(x => x.valor > 0); if (pags.some(x => !x.forma)) return toast("Escolha a forma de cada pagamento.", true);
+    const cancProx = decideCancProx(st);
     let pid = M.pid, emp = M.emp;
     if (!pid) { const ex = (C.sugs || []).find(p => norm(p.nome) === norm(nome)); if (ex) { pid = ex.id; emp = ex.empresa_id; } }
     if (!pid) {
@@ -479,8 +499,9 @@
     }
     const row = { empresa_id: emp, paciente_id: pid, profissional_id: val("fPro"), servico_id: s ? s.id : null, pacote_id: pacoteId, inicio: ini.toISOString(), fim: fim.toISOString(), status: st, valor: (valorSessao != null && !(Number(val("fValor")) > 0)) ? valorSessao : (Number(val("fValor")) || 0), comentario: val("fObs") || null, modalidade: val("fMod") || "presencial" };
     let aid = M.id;
-    const c0g = (aid && $("fProx") && $("fProx").checked) ? C.cons.find(x => x.id === aid) : null;
-    if (aid && c0g) msgF += await salvaMaisProximas(c0g, { data: val("fData"), hora: val("fHora"), dur: val("fDur"), pro: val("fPro"), servId: s ? s.id : "", valor: val("fValor"), mod: val("fMod") || "presencial" }, row);
+    const c0g = (aid && !CANC(st) && $("fProx") && $("fProx").checked) ? C.cons.find(x => x.id === aid) : null;
+    if (aid && CANC(st)) { await ok(sb.from("agendamentos").update(row).eq("id", aid)); if (cancProx) msgF += await cancelaProximas(st); }
+    else if (aid && c0g) msgF += await salvaMaisProximas(c0g, { data: val("fData"), hora: val("fHora"), dur: val("fDur"), pro: val("fPro"), servId: s ? s.id : "", valor: val("fValor"), mod: val("fMod") || "presencial" }, row);
     else if (aid) await ok(sb.from("agendamentos").update(row).eq("id", aid)); else { const n = await ok(sb.from("agendamentos").insert(row).select("id").single()); aid = n.id; if (extra.length) msgF = await criaSerie(row, extra, val("fHora"), val("fDur")); }
     // pagamentos da sessão
     const existentes = M.id ? (C.cons.find(x => x.id === M.id).pagamentos) : [], mantidos = new Set(pags.filter(x => x.id).map(x => x.id));
@@ -490,7 +511,7 @@
       if (p.id) { const upd = Object.assign({}, base); if (p.data !== p.orig) upd.pago_em = new Date(p.data + "T12:00:00-04:00").toISOString(); await ok(sb.from("pagamentos").update(upd).eq("id", p.id)); }
       else await ok(sb.from("pagamentos").insert(Object.assign({ empresa_id: emp, paciente_id: pid, agendamento_id: aid, pago_em: new Date(p.data + "T" + (p.data === hojeISO() ? hhmm(new Date()) : "12:00") + ":00-04:00").toISOString() }, base)));
     }
-    C.anchor = val("fData"); toast(CANC(st) ? "Consulta cancelada: saiu do calendário e ficou registrada na ficha do paciente." : "Salvo." + msgF); fecha(); await recarrega(true);
+    C.anchor = val("fData"); toast(CANC(st) ? "Consulta cancelada: saiu do calendário e ficou registrada na ficha do paciente." + msgF : "Salvo." + msgF); fecha(); await recarrega(true);
   }
   async function excluiCons() { if (!C.modal || !C.modal.id) return; if (!confirm("Excluir esta consulta definitivamente? (Para só cancelar, use a situação.)")) return;
     await ok(sb.from("pagamentos").delete().eq("agendamento_id", C.modal.id)); await ok(sb.from("agendamentos").delete().eq("id", C.modal.id)); toast("Consulta excluída."); fecha(); await recarrega(true); }
