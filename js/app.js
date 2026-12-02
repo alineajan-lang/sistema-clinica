@@ -260,7 +260,7 @@ async function tDados(p, vinc) {
 async function tConsultas(p) {
   const _pkc = {};
   const ags = await ok(sb.from("agendamentos").select("*,profissional:profissionais(nome),servico:servicos(nome),pacote:pacotes(numero,valor)").eq("paciente_id", p.id).order("inicio", { ascending: false }).limit(300));
-  return h("div", { class: "card" }, ags.length ? h("table", { class: "stack" }, h("thead", {}, h("tr", {}, ["Data", "Hora", "Profissional", "Serviço", "Status"].map(t => h("th", {}, t)))),
+  return h("div", { class: "card" }, ehGestao() && ags.length > 0 && h("div", { class: "row", style: "margin-bottom:8px" }, h("span", { class: "grow" }), h("button", { onclick: () => vincModal(p) }, "Vincular sessões a pacote")), ags.length ? h("table", { class: "stack" }, h("thead", {}, h("tr", {}, ["Data", "Hora", "Profissional", "Serviço", "Status"].map(t => h("th", {}, t)))),
     h("tbody", {}, ags.map(a => h("tr", {}, h("td", { class: "nowrap" }, fmtData(a.inicio)), h("td", {}, hhmm(a.inicio)), h("td", {}, nomeCurto(a.profissional.nome)), h("td", {}, a.servico && a.servico.nome, a.pacote && h("span", { class: "chip rosa" }, "Pacote #" + a.pacote.numero + " ", h("span", { class: "pkv " + pkCls(a.pacote.valor) }, pkReais(a.pacote.valor)))), h("td", {}, h("span", { class: "chip " + a.status }, STATUS[a.status])))))) : vazio("Sem consultas."));
 }
 async function tFinanceiro(p) {
@@ -277,10 +277,63 @@ async function tFinanceiro(p) {
     pcs.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Nº", "Tipo", "Sessões", "Valor", "Pago", ""].map(t => h("th", {}, t)))), h("tbody", {}, pcs.map(c => {
       const dev = Number(c.valor) - Number(c.valor_pago);
       return h("tr", {}, h("td", {}, "#" + c.numero, c._comp && h("div", { class: "small muted" }, "compartilhado")), h("td", {}, c.tipo + " ", h("span", { class: "pkv " + pkCls(c.valor) }, pkReais(c.valor)), h("div", { class: "small muted" }, nomeCurto(profNome(c.profissional_id)), " · ", c.vendido_em && fmtData(c.vendido_em + "T12:00:00-04:00"))), h("td", { class: "pk-cell" }, h("b", {}, stPk[c.id].real + "/" + c.sessoes_total), " realizadas", h("div", { html: pkBarraHtml(stPk[c.id]) }), h("div", { class: "small" }, pkResumo(stPk[c.id])), h("div", { html: pkSlotsHtml(stPk[c.id]) }), stPk[c.id].faltam > 0 && h("div", { class: "small", style: "font-weight:700;margin-top:3px" }, "Faltam " + stPk[c.id].faltam + " para concluir")), h("td", {}, brl(c.valor)),
-        h("td", {}, brl(c.valor_pago), " ", dev > 0.009 ? h("span", { class: "chip faltou" }, "falta " + brl(dev)) : h("span", { class: "chip realizada" }, "pago")), h("td", {}));
+        h("td", {}, brl(c.valor_pago), " ", dev > 0.009 ? h("span", { class: "chip faltou" }, "falta " + brl(dev)) : h("span", { class: "chip realizada" }, "pago")), h("td", {}, h("button", { class: "btn-s", onclick: () => vincModal(p, c.id) }, "Vincular sessões")));
     }))) : vazio("Sem pacotes.")),
     pend.length > 0 && h("div", { class: "card" }, h("h2", {}, "Sessões avulsas realizadas sem pagamento"), pend.map(a => h("div", { class: "row", style: "padding:4px 0" }, fmtDataHora(a.inicio), " · ", nomeCurto(profNome(a.profissional_id)), " · ", brl(a.valor), h("span", { class: "grow" }), h("button", { class: "btn-s", onclick: () => pgModal(p, pcs, pend, a.id) }, "Receber")))),
     h("div", { class: "card" }, h("h2", {}, "Pagamentos"), pgs.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Data", "Valor", "Forma", "Ref."].map(t => h("th", {}, t)))), h("tbody", {}, pgs.map(x => h("tr", {}, h("td", { class: "nowrap" }, fmtDataHora(x.pago_em)), h("td", {}, brl(x.valor)), h("td", {}, FORMAS[x.forma] + (x.final_cartao ? " ••" + x.final_cartao : "")), h("td", { class: "small muted" }, x.pacote_id ? "Pacote" : x.agendamento_id ? "Sessão" : "", x.observacao && " · " + x.observacao))))) : vazio("Sem pagamentos.")));
+}
+// Vincular / desvincular sessões (agendadas, confirmadas ou realizadas) a um pacote, direto no perfil do paciente
+async function vincModal(p, pkId) {
+  const campos = "id,numero,tipo,sessoes_total,valor,profissional_id";
+  const [pr, ex, ags, pgs] = await Promise.all([ok(sb.from("pacotes").select(campos).eq("paciente_id", p.id).order("numero", { ascending: false })), ok(sb.from("pacote_pacientes").select("pacote_id").eq("paciente_id", p.id)),
+    ok(sb.from("agendamentos").select("id,inicio,status,pacote_id,profissional_id").eq("paciente_id", p.id).in("status", ["agendada", "confirmada", "realizada"]).order("inicio").limit(500)),
+    ok(sb.from("pagamentos").select("agendamento_id").eq("paciente_id", p.id).not("agendamento_id", "is", null))]);
+  let pcs = pr.slice();
+  if (ex.length) { const cp = await ok(sb.from("pacotes").select(campos).in("id", ex.map(x => x.pacote_id))); cp.forEach(c => { if (!pcs.some(x => x.id === c.id)) pcs.push(c); }); }
+  if (!pcs.length) return toast("Este paciente ainda não tem pacote. Crie o pacote na aba Financeiro.", true);
+  // sessões de cada pacote que não são deste paciente (pacote compartilhado) também ocupam vaga
+  const ocup = await ok(sb.from("agendamentos").select("id,pacote_id").in("pacote_id", pcs.map(c => c.id)).not("status", "in", "(cancelada_paciente,cancelada_clinica,faltou)").limit(2000));
+  const meus = new Set(ags.map(a => a.id)), pagas = new Set(pgs.map(x => x.agendamento_id)), numPk = {}; pcs.forEach(c => { numPk[c.id] = c.numero; });
+  const pkSel = sel(pcs.map(c => [c.id, "#" + c.numero + " " + (c.tipo || "") + " " + pkReais(c.valor) + " — " + nomeCurto(profNome(c.profissional_id)) + " (" + c.sessoes_total + " sessões)"]), pkId || pcs[0].id);
+  const todos = h("input", { type: "checkbox" }), info = h("div", { class: "small", style: "font-weight:700;margin:6px 0" }), lista = h("div", { style: "max-height:50vh;overflow:auto;border:1px solid var(--line,#ddd);border-radius:8px;padding:4px 8px" });
+  let chk = new Map();
+  const pk = () => pcs.find(c => c.id === pkSel.value);
+  const outros = () => ocup.filter(x => x.pacote_id === pkSel.value && !meus.has(x.id)).length;
+  const conta = () => { const c = pk(), n = outros() + [...chk.values()].filter(Boolean).length; info.textContent = "Sessões no pacote #" + c.numero + ": " + n + " de " + c.sessoes_total + (n > c.sessoes_total ? " — passou do total do pacote" : ""); info.style.color = n > c.sessoes_total ? "#b3261e" : ""; };
+  const visiveis = () => ags.filter(a => todos.checked || a.profissional_id === pk().profissional_id || a.pacote_id === pkSel.value);
+  function monta(reset) {
+    if (reset) { chk = new Map(); ags.forEach(a => chk.set(a.id, a.pacote_id === pkSel.value)); }
+    const vs = visiveis(); lista.replaceChildren();
+    if (!vs.length) lista.append(vazio("Nenhuma sessão agendada ou realizada com o profissional deste pacote."));
+    vs.forEach(a => {
+      const cb = h("input", { type: "checkbox", checked: chk.get(a.id), onchange: e => { chk.set(a.id, e.target.checked); conta(); } });
+      lista.append(h("label", { class: "chk", style: "display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line,#eee)" }, cb,
+        h("span", { class: "nowrap" }, fmtData(a.inicio) + " " + hhmm(a.inicio)), h("span", { class: "small muted" }, nomeCurto(profNome(a.profissional_id))), h("span", { class: "chip " + a.status }, STATUS[a.status]),
+        a.pacote_id && a.pacote_id !== pkSel.value && h("span", { class: "small", style: "color:#b3261e" }, "no pacote #" + (numPk[a.pacote_id] || "?")), pagas.has(a.id) && h("span", { class: "small", style: "color:#b3261e" }, "paga como avulsa")));
+    });
+    conta();
+  }
+  const sugerir = h("button", { class: "btn-s", onclick: () => {
+    const c = pk(); let livre = c.sessoes_total - outros() - [...chk.values()].filter(Boolean).length;
+    if (livre <= 0) return toast("O pacote já está completo.", true);
+    for (const a of ags) { if (livre <= 0) break; if (!chk.get(a.id) && !a.pacote_id && !pagas.has(a.id) && a.profissional_id === c.profissional_id) { chk.set(a.id, true); livre--; } }
+    monta(false);
+  } }, "Marcar as mais antigas sem pacote");
+  pkSel.addEventListener("change", () => monta(true)); todos.addEventListener("change", () => monta(false)); monta(true);
+  modal("Vincular sessões a pacote", h("div", {}, campo("Pacote", pkSel), h("div", { class: "row", style: "margin-top:8px" }, h("label", { class: "chk grow" }, todos, " Mostrar sessões de outros profissionais"), sugerir), info, lista,
+    h("div", { class: "small muted", style: "margin-top:6px" }, "Marque as sessões que fazem parte deste pacote; desmarque para tirar do pacote. Só aparecem sessões agendadas, confirmadas ou realizadas. Se a sessão estiver em outro pacote, ela passa para este.")), [{ t: "Cancelar" }, { t: "Salvar", p: true, f: async () => {
+    const c = pk(), liga = ags.filter(a => chk.get(a.id) && a.pacote_id !== c.id), solta = ags.filter(a => !chk.get(a.id) && a.pacote_id === c.id);
+    if (!liga.length && !solta.length) { toast("Nada mudou."); return; }
+    const n = outros() + [...chk.values()].filter(Boolean).length, avisos = [];
+    if (n > c.sessoes_total) avisos.push("O pacote #" + c.numero + " ficará com " + n + " sessões, mais que as " + c.sessoes_total + " contratadas.");
+    const pg = liga.filter(a => pagas.has(a.id)); if (pg.length) avisos.push(pg.length + " sessão(ões) já têm pagamento avulso registrado (" + pg.map(a => fmtData(a.inicio).slice(0, 5)).join(", ") + "). Confira para não cobrar duas vezes.");
+    const mv = liga.filter(a => a.pacote_id); if (mv.length) avisos.push(mv.length + " sessão(ões) sairão de outro pacote.");
+    if (avisos.length && !confirm(avisos.join("\n\n") + "\n\nSalvar mesmo assim?")) return false;
+    for (let k = 0; k < liga.length; k += 100) await ok(sb.from("agendamentos").update({ pacote_id: c.id }).in("id", liga.slice(k, k + 100).map(a => a.id)));
+    for (let k = 0; k < solta.length; k += 100) await ok(sb.from("agendamentos").update({ pacote_id: null }).in("id", solta.slice(k, k + 100).map(a => a.id)));
+    toast("Pacote #" + c.numero + ": " + (liga.length ? liga.length + " sessão(ões) vinculada(s)" : "") + (liga.length && solta.length ? ", " : "") + (solta.length ? solta.length + " desvinculada(s)" : "") + ".");
+    rota();
+  } }], "640px");
 }
 async function pctModal(p) {
   const modelos = await ok(sb.from("pacote_modelos").select("*").eq("ativo", true).order("ordem"));
