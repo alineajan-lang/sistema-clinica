@@ -78,11 +78,12 @@ const TAB_ICO = {
   pacotes: '<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>',
   relatorios: '<path d="M5 20V10M11 20V4M17 20v-7M3 20h18"/>',
   areceber: '<circle cx="12" cy="12" r="9"/><path d="M14.5 9c-.6-1-1.5-1.4-2.5-1.4-1.5 0-2.6.8-2.6 2s1 1.7 2.6 2 2.6.8 2.6 2-1.1 2-2.6 2c-1.1 0-2-.5-2.6-1.5M12 6v1.6M12 16.4V18"/>',
-  profissionais: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6.5 16c.6-1.6 1.6-2.3 2.5-2.3s1.9.7 2.5 2.3M14 10h4M14 13.5h3"/>'
+  profissionais: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6.5 16c.6-1.6 1.6-2.3 2.5-2.3s1.9.7 2.5 2.3M14 10h4M14 13.5h3"/>',
+  rh: '<rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/>'
 };
 function svgIco(k) { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "1.8"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round"); s.innerHTML = TAB_ICO[k]; return s; }
 function shell(conteudo, ativo) {
-  const nav = [["agenda", "Agenda"], ["pacientes", "Pacientes"]].concat(ehGestao() ? [["pacotes", "Pacotes"], ["areceber", "A receber"], ["relatorios", "Relatórios"], ["profissionais", "Profissionais"]] : []);
+  const nav = [["agenda", "Agenda"], ["pacientes", "Pacientes"]].concat(ehGestao() ? [["pacotes", "Pacotes"], ["areceber", "A receber"], ["relatorios", "Relatórios"], ["profissionais", "Profissionais"]] : []).concat([["rh", "Meu RH"]]);
   const eid = c => (S.emps.find(e => e.codigo === c) || {}).id || "";
   const ctx = S.emp && S.emp === eid("atlas") ? "atlas" : S.emp ? "essencia" : "todas";
   document.body.dataset.emp = ctx;
@@ -110,6 +111,7 @@ async function rota() {
     else if (v === "areceber" && ehGestao()) el = await vAReceber(q);
     else if (v === "relatorios" && ehGestao()) el = await vRelatorios(q);
     else if (v === "profissionais" && ehGestao()) el = await vProfissionais();
+    else if (v === "rh") el = await vRH(q);
     else el = vazio("Página não encontrada.");
     shell(el, v === "paciente" ? "pacientes" : v);
   } catch (e) { console.error(e); shell(h("div", { class: "warn" }, "Erro: " + e.message), v); }
