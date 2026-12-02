@@ -444,6 +444,17 @@
     if ($("fProx") && $("fProx").checked) return true;
     return confirm("Esta consulta será cancelada.\n\nCancelar também as próximas " + nSess(L.length) + " deste paciente com este profissional (de " + fmtData(L[0].inicio) + " até " + fmtData(L[L.length - 1].inicio) + ")?\n\nOK = cancelar esta e as próximas\nCancelar = cancelar só esta");
   }
+  // Reagendamento: se a data mudou e há próximas sessões, pergunta se elas acompanham (mesmo intervalo, mesmo dia da semana e horário)
+  function decideReagProx(c0, st, pro) {
+    const L = C.proxLista || [], d = val("fData"), hr = val("fHora");
+    if (!c0 || CANC(st) || !L.length || !d || d === c0.data || (pro && pro !== c0.profissionalId)) return false;
+    if ($("fProx") && $("fProx").checked) return false; // já vai pelo "aplicar às próximas"
+    const dias = Math.round((new Date(d + "T12:00:00-04:00") - new Date(c0.data + "T12:00:00-04:00")) / 864e5);
+    const nova = x => fmtData(toISO(addDias(diaDe(x.inicio), dias), hr || hhmm(x.inicio))).slice(0, 5) + " " + (hr || hhmm(x.inicio));
+    const ex = L.slice(0, 3).map(x => "  " + fmtData(x.inicio).slice(0, 5) + " " + hhmm(x.inicio) + " → " + nova(x)).join("\n") + (L.length > 3 ? "\n  …" : "");
+    return confirm("Esta consulta vai passar de " + fmtData(toISO(c0.data, c0.hora)).slice(0, 5) + " para " + fmtData(toISO(d, hr)).slice(0, 5) + " (" + diaSemana(d).split(",")[0] + ").\n\nReajustar também as próximas " + nSess(L.length) + " para manter o mesmo intervalo entre elas a partir da nova data?\n\n" + ex + "\n\nOK = reajustar esta e as próximas\nCancelar = mudar só esta");
+  }
+  const nvReag = c0 => ({ data: val("fData"), hora: val("fHora"), dur: c0.duracao, pro: c0.profissionalId, servId: c0.servicoId || "", valor: c0.valor, mod: c0.modalidade || "presencial" });
   async function cancelaProximas(st) {
     const L = C.proxLista || [], ids = L.map(x => x.id); let n = 0;
     for (let k = 0; k < ids.length; k += 100) { const ch = ids.slice(k, k + 100); await ok(sb.from("agendamentos").update({ status: st }).in("id", ch).in("status", ["agendada", "confirmada"])); n += ch.length; }
@@ -459,9 +470,10 @@
       const s0 = S.servs.find(x => norm(x.nome) === norm(val("fServ"))), ini0 = new Date(toISO(val("fData"), val("fHora"))), fim0 = new Date(ini0.getTime() + (Number(val("fDur")) || 60) * 60000);
       const base = { servico_id: s0 ? s0.id : null, inicio: ini0.toISOString(), fim: fim0.toISOString(), status: st0, valor: Number(val("fValor")) || 0, comentario: val("fObs") || null, modalidade: val("fMod") || "presencial" };
       if (M.id) {
-        const c0p = C.cons.find(x => x.id === M.id), cancP = decideCancProx(st0);
+        const c0p = C.cons.find(x => x.id === M.id), cancP = decideCancProx(st0), reagP = decideReagProx(c0p, st0);
         if (CANC(st0)) { await ok(sb.from("agendamentos").update(base).eq("id", M.id)); if (cancP) msgF += await cancelaProximas(st0); }
-        else if (c0p && $("fProx") && $("fProx").checked) msgF += await salvaMaisProximas(c0p, { data: val("fData"), hora: val("fHora"), dur: val("fDur"), pro: c0p.profissionalId, servId: s0 ? s0.id : "", valor: val("fValor"), mod: val("fMod") || "presencial" }, base); else await ok(sb.from("agendamentos").update(base).eq("id", M.id));
+        else if (c0p && $("fProx") && $("fProx").checked) msgF += await salvaMaisProximas(c0p, { data: val("fData"), hora: val("fHora"), dur: val("fDur"), pro: c0p.profissionalId, servId: s0 ? s0.id : "", valor: val("fValor"), mod: val("fMod") || "presencial" }, base);
+        else if (reagP) msgF += await salvaMaisProximas(c0p, nvReag(c0p), base); else await ok(sb.from("agendamentos").update(base).eq("id", M.id));
       } else {
         const pid0 = M.pid; if (!pid0) return toast("Escolha um paciente da sua lista (digite o nome e clique no resultado).", true);
         const sc0 = serieCfg(); let extra0 = [];
@@ -477,7 +489,7 @@
     const st = statusOverride || val("fSt") || "agendada";
     if (!CANC(st)) { const cf = conflito(M.id, val("fPro"), val("fData"), val("fHora"), val("fDur")); if (cf) { aviso(); return toast("Horário já ocupado para este profissional.", true); } }
     const pags = readPays().filter(x => x.valor > 0); if (pags.some(x => !x.forma)) return toast("Escolha a forma de cada pagamento.", true);
-    const cancProx = decideCancProx(st);
+    const cancProx = decideCancProx(st), c0r = M.id ? C.cons.find(x => x.id === M.id) : null, reagProx = decideReagProx(c0r, st, val("fPro"));
     let pid = M.pid, emp = M.emp;
     if (!pid) { const ex = (C.sugs || []).find(p => norm(p.nome) === norm(nome)); if (ex) { pid = ex.id; emp = ex.empresa_id; } }
     if (!pid) {
@@ -502,6 +514,7 @@
     const c0g = (aid && !CANC(st) && $("fProx") && $("fProx").checked) ? C.cons.find(x => x.id === aid) : null;
     if (aid && CANC(st)) { await ok(sb.from("agendamentos").update(row).eq("id", aid)); if (cancProx) msgF += await cancelaProximas(st); }
     else if (aid && c0g) msgF += await salvaMaisProximas(c0g, { data: val("fData"), hora: val("fHora"), dur: val("fDur"), pro: val("fPro"), servId: s ? s.id : "", valor: val("fValor"), mod: val("fMod") || "presencial" }, row);
+    else if (aid && reagProx) msgF += await salvaMaisProximas(c0r, nvReag(c0r), row);
     else if (aid) await ok(sb.from("agendamentos").update(row).eq("id", aid)); else { const n = await ok(sb.from("agendamentos").insert(row).select("id").single()); aid = n.id; if (extra.length) msgF = await criaSerie(row, extra, val("fHora"), val("fDur")); }
     // pagamentos da sessão
     const existentes = M.id ? (C.cons.find(x => x.id === M.id).pagamentos) : [], mantidos = new Set(pags.filter(x => x.id).map(x => x.id));
