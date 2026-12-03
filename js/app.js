@@ -93,7 +93,7 @@ function shell(conteudo, ativo) {
   root.replaceChildren(h("div", { class: "app" },
     h("header", { class: "topbar" }, h("div", { class: "topin" }, logos,
       h("nav", { class: "stabs" }, nav.map(([k, t]) => h("a", { href: "#/" + k, class: "stab" + (ativo === k ? " active" : "") }, svgIco(k), h("span", {}, t)))),
-      h("div", { class: "sfoot" }, sw, h("div", {}, S.perfil.nome, h("br"), h("a", { href: "#", onclick: e => { e.preventDefault(); ASSIN.telaMinha(); } }, "Minha assinatura"), " · ", h("a", { href: "#", onclick: e => { e.preventDefault(); RECUPERANDO = true; telaNovaSenha(); } }, "Alterar senha"), " · ", h("a", { href: "#", onclick: async e => { e.preventDefault(); await sb.auth.signOut(); } }, "Sair"))))),
+      h("div", { class: "sfoot" }, sw, h("div", { class: "suser" }, h("span", { class: "snome", title: S.perfil.nome }, S.perfil.nome), h("div", { class: "slinks" }, h("a", { href: "#", onclick: e => { e.preventDefault(); ASSIN.telaMinha(); } }, "Minha assinatura"), h("a", { href: "#", onclick: e => { e.preventDefault(); RECUPERANDO = true; telaNovaSenha(); } }, "Alterar senha"), h("a", { href: "#", onclick: async e => { e.preventDefault(); await sb.auth.signOut(); } }, "Sair")))))),
     h("main", { id: "main", class: "mainx" + (wide ? " wide" : "") }, conteudo)));
 }
 function parseHash() { const [p, q] = (location.hash.slice(1) || "/agenda").split("?"); return { partes: p.split("/").filter(Boolean), q: new URLSearchParams(q || "") }; }
