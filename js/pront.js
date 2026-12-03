@@ -395,6 +395,8 @@
     const mostra = async tab => { PR.tab = tab; if (PR.asDoc) { PR.asDoc.parar(); PR.asDoc = null; } bar.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.t === tab)); corpo.innerHTML = '<div class="empty">Carregando…</div>'; try { if (tab === "anamnese") await viewAnamnese(ctx, corpo); else if (tab === "relatos") await viewRelatos(ctx, corpo); else await viewDocumentos(ctx, corpo); } catch (e) { console.error(e); corpo.innerHTML = '<div class="warn">Erro: ' + E(e.message) + "</div>"; } };
     PR.reabrir = () => mostra(PR.tab);
     abas.forEach(([k, t]) => { const b = document.createElement("button"); b.className = "subtab"; b.dataset.t = k; b.textContent = t; b.onclick = () => mostra(k); bar.append(b); });
-    wrap.append(bar, corpo); setTimeout(() => mostra(PR.tab), 0); return wrap;
+    // só desenha quando a ficha já está na tela (antes disso os campos não são encontrados e a anamnese não abria)
+    let tent = 0; const iniciar = () => { if (wrap.isConnected) mostra(PR.tab); else if (++tent < 300) setTimeout(iniciar, 50); };
+    wrap.append(bar, corpo); setTimeout(iniciar, 0); return wrap;
   };
 })();
