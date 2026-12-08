@@ -6,7 +6,7 @@
   const pad = n => String(n).padStart(2, "0");
   const toMin = h => { if (!h) return 0; const p = String(h).split(":"); return (+p[0]) * 60 + (+p[1] || 0); };
   const fromMin = m => pad(Math.floor(m / 60)) + ":" + pad(m % 60);
-  const norm = s => semAcento(s);
+  const norm = s => semAcento(nomeLimpo(s));
   const DOW = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"], MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   const MESL = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
   const diaN = iso => +iso.slice(8, 10);
@@ -323,7 +323,7 @@
     const q = $("fPacQ"), sug = $("sug"); let t;
     q.addEventListener("input", () => { C.modal.pid = ""; clearTimeout(t); t = setTimeout(async () => {
       const txt = q.value.trim(); if (txt.length < 2) { sug.hidden = true; return; }
-      const { data } = await sb.rpc("buscar_pacientes", { q: txt, lim: 8 }); C.sugs = data || [];
+      const { data } = await sb.rpc("buscar_pacientes", { q: termoBusca(txt), lim: 8 }); C.sugs = data || [];
       sug.innerHTML = C.sugs.map(p => '<button type="button" data-act="pickpat" data-id="' + esc(p.id) + '">' + esc(p.nome) + " " + tagEmp(p.empresa_id) + "</button>").join("") + (C.sugs.some(p => norm(p.nome) === norm(txt)) || !ehGestao() ? "" : '<button type="button" data-act="pickpat" data-id="">+ Cadastrar “' + esc(txt) + "” como novo</button>"); sug.hidden = !sug.innerHTML; }, 250); });
     $("fServ").addEventListener("change", () => { const s = servs.find(x => norm(x.nome) === norm($("fServ").value)); if (s && !c) { $("fValor").value = s.valor_padrao; if (s.duracao_min) $("fDur").value = s.duracao_min; } });
     ["fPro", "fData", "fHora", "fDur", "fSt"].forEach(i => $(i) && $(i).addEventListener("change", aviso));
@@ -484,14 +484,14 @@
       }
       C.anchor = val("fData"); toast("Agendamento salvo." + msgF); fecha(); return recarrega(true);
     }
-    const nome = val("fPacQ"); if (!nome) return toast("Informe o paciente.", true);
+    const nome = nomeLimpo(val("fPacQ")); if (!nome) return toast("Informe o paciente.", true);
     if (!val("fData") || !val("fHora")) return toast("Informe a data e a hora.", true);
     const st = statusOverride || val("fSt") || "agendada";
     if (!CANC(st)) { const cf = conflito(M.id, val("fPro"), val("fData"), val("fHora"), val("fDur")); if (cf) { aviso(); return toast("Horário já ocupado para este profissional.", true); } }
     const pags = readPays().filter(x => x.valor > 0); if (pags.some(x => !x.forma)) return toast("Escolha a forma de cada pagamento.", true);
     const cancProx = decideCancProx(st), c0r = M.id ? C.cons.find(x => x.id === M.id) : null, reagProx = decideReagProx(c0r, st, val("fPro"));
     let pid = M.pid, emp = M.emp;
-    if (!pid) { const ex = (C.sugs || []).find(p => norm(p.nome) === norm(nome)); if (ex) { pid = ex.id; emp = ex.empresa_id; } }
+    if (!pid) { const ex = (C.sugs || []).find(p => norm(p.nome) === norm(nome)) || await pacienteMesmoNome(nome); if (ex) { pid = ex.id; emp = ex.empresa_id; } }
     if (!pid) {
       if (!confirm("Cadastrar “" + nome + "” como novo paciente?")) return;
       const emp0 = S.emp || (S.emps.find(e => e.codigo === "essencia") || {}).id; const np = await ok(sb.from("pacientes").insert({ nome, empresa_id: emp0 }).select().single()); pid = np.id; emp = np.empresa_id;

@@ -38,6 +38,14 @@ function idade(n) { if (!n) return ""; const a = new Date(n), t = new Date(); le
 const STATUS = { agendada: "Agendada", confirmada: "Confirmada", realizada: "Realizada", faltou: "Faltou", cancelada_paciente: "Cancelada (paciente)", cancelada_clinica: "Cancelada (clínica)" };
 const FORMAS = { pix: "Pix", credito: "Crédito", debito: "Débito", dinheiro: "Dinheiro", transferencia: "Transferência", boleto: "Boleto", outro: "Outro" };
 const semAcento = s => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+// nomes de paciente: espaço sobrando não pode esconder o cadastro nem gerar outro igual
+const nomeLimpo = s => (s || "").replace(/\s+/g, " ").trim();
+const termoBusca = s => nomeLimpo(s).replace(/ /g, "%"); // % = curinga na busca do banco
+async function pacienteMesmoNome(nome) {
+  const alvo = semAcento(nomeLimpo(nome));
+  const l = await ok(sb.rpc("buscar_pacientes", { q: termoBusca(nome), lim: 30, so_ativos: false }));
+  return l.filter(p => semAcento(nomeLimpo(p.nome)) === alvo).sort((a, b) => b.ativo - a.ativo)[0] || null;
+}
 // ---- modal ----
 function modal(titulo, corpo, botoes, largura) {
   const mask = h("div", { class: "mask", onmousedown: e => { if (e.target === mask) fechar(); } });
@@ -59,7 +67,7 @@ function buscaPaciente(onPick, inicial) {
   const lista = h("div", {}); let escolhido = inicial || null; let t;
   inp.addEventListener("input", () => { escolhido = null; clearTimeout(t); t = setTimeout(async () => {
     lista.replaceChildren(); if (inp.value.trim().length < 2) return;
-    const { data } = await sb.rpc("buscar_pacientes", { q: inp.value.trim(), lim: 8 });
+    const { data } = await sb.rpc("buscar_pacientes", { q: termoBusca(inp.value), lim: 8 });
     lista.append(h("div", { class: "sug" }, (data || []).map(p => h("div", { onclick: () => { escolhido = p; inp.value = p.nome; lista.replaceChildren(); onPick && onPick(p); } }, p.nome))));
   }, 250); });
   return { el: h("div", {}, inp, lista), get: () => escolhido };

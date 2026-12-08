@@ -175,7 +175,7 @@ async function vPacientes(q) {
   const abas = [["", "Todos"]].concat(S.emps.map(e => [e.id, e.nome]));
   const conts = await Promise.all(abas.map(async ([id]) => { let qq = sb.from("pacientes").select("id", { count: "exact", head: true }).eq("ativo", true); if (id) qq = qq.eq("empresa_id", id); const r = await qq; return r.count || 0; }));
   const seg = h("div", { class: "segp" }, abas.map(([id, t], k) => h("button", { class: "segp-" + (id ? (empCod(id) === "atlas" ? "a" : "e") : "t") + ((emp || "") === id ? " on" : ""), onclick: () => { S.emp = id; go(id); } }, t, h("span", {}, " " + conts[k]))));
-  const pacs = await ok(sb.rpc("buscar_pacientes", { q: termo, lim: 80, emp: emp || null, prof: pf || null }));
+  const pacs = await ok(sb.rpc("buscar_pacientes", { q: termoBusca(termo), lim: 80, emp: emp || null, prof: pf || null }));
   const vinc = pacs.length ? await ok(sb.from("paciente_profissional").select("paciente_id,profissional_id").in("paciente_id", pacs.map(p => p.id))) : [];
   const porPac = {}; vinc.forEach(v => (porPac[v.paciente_id] = porPac[v.paciente_id] || []).push(v.profissional_id));
   const recentes = pacs.length ? await ok(sb.from("agendamentos").select("paciente_id").in("paciente_id", pacs.map(p => p.id)).in("status", ["cancelada_paciente", "cancelada_clinica"]).gte("inicio", new Date(Date.now() - 14 * 86400000).toISOString())) : [];
@@ -205,9 +205,9 @@ function pacModal(p) {
     h("div", { class: "g2" }, campo("Empresa", f.emp), !p && campo("Profissional", f.prof)), campo("Observações", f.obs), p && h("label", {}, f.ativo, " Paciente ativo"));
   modal(p ? "Editar paciente" : "Novo paciente", corpo, [{ t: "Cancelar" }, { t: "Salvar", p: true, f: async () => {
     if (!f.nome.value.trim()) { toast("Informe o nome.", true); return false; }
-    const row = { nome: f.nome.value.trim(), nascimento: f.nasc.value || null, sexo: f.sexo.value || null, cpf: f.cpf.value || null, telefone: f.tel.value || null, email: f.email.value || null, responsavel: f.resp.value || null, origem: f.origem.value || null, parceria: f.parc.value || null, observacoes: f.obs.value || null, empresa_id: f.emp.value, ativo: p ? f.ativo.checked : true };
+    const row = { nome: nomeLimpo(f.nome.value), nascimento: f.nasc.value || null, sexo: f.sexo.value || null, cpf: f.cpf.value || null, telefone: f.tel.value || null, email: f.email.value || null, responsavel: f.resp.value || null, origem: f.origem.value || null, parceria: f.parc.value || null, observacoes: f.obs.value || null, empresa_id: f.emp.value, ativo: p ? f.ativo.checked : true };
     if (p) { await ok(sb.from("pacientes").update(row).eq("id", p.id)); toast("Dados salvos."); rota(); }
-    else { const novo = await ok(sb.from("pacientes").insert(row).select().single()); if (f.prof.value) await ok(sb.from("paciente_profissional").insert({ paciente_id: novo.id, profissional_id: f.prof.value, principal: true })); toast("Paciente cadastrado."); location.hash = "#/paciente/" + novo.id; }
+    else { const ja = await pacienteMesmoNome(row.nome); if (ja && !confirm("Já existe um cadastro de “" + ja.nome + "”" + (ja.ativo ? "" : " (inativo)") + ". Criar outro mesmo assim?")) return false; const novo = await ok(sb.from("pacientes").insert(row).select().single()); if (f.prof.value) await ok(sb.from("paciente_profissional").insert({ paciente_id: novo.id, profissional_id: f.prof.value, principal: true })); toast("Paciente cadastrado."); location.hash = "#/paciente/" + novo.id; }
   } }]);
 }
 
