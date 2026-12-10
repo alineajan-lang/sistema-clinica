@@ -47,11 +47,11 @@ body[data-emp=atlas]{--bar:#1c1e26}
   .suser{align-items:center;font-size:10.5px;gap:4px}
   .snome{max-width:78px;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
   .slinks{flex-direction:column;align-items:center;gap:3px}
+  .app{padding-left:86px}
 }
 @media (min-width:901px) and (max-height:760px){
   .stab{padding:6px 0;gap:2px}.stab svg{width:20px;height:20px}
   .sfoot{padding:6px 4px 8px;gap:6px}.semp button{padding:3px 0}
-  .app{padding-left:86px}
 }
 /* ---- botões e campos ---- */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:8px;border:1px solid transparent;cursor:pointer;font-weight:700;font-size:13.5px;padding:9px 14px;white-space:nowrap;font-family:inherit}
@@ -399,4 +399,27 @@ button,a,.stab,.col,.dh,.tr.click,tr.click,.minigrid button,.ev,.bl{touch-action
   .ev .evm .pay{font-size:9px;padding:0 5px}
   .ev .emk{position:absolute;right:3px;bottom:3px;top:auto;width:13px;height:13px;font-size:9px;line-height:13px}
   .ev .onl{right:4px;top:14px}
+}
+
+/* ===== presença marcada na agenda ===== */
+.mrow .mpres{grid-column:1/-1;display:flex;gap:6px;cursor:default}
+.mrow .mpres button{flex:1;min-width:0;min-height:42px;padding:6px 4px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;font-weight:700;font-size:13px;cursor:pointer}
+.mrow .mpres button.sim{flex:1.4;background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.mrow .mpres button:disabled{opacity:.5;cursor:default}
+.mrow.pend{background:var(--late-soft);border-color:var(--late);border-left-color:var(--c,var(--late))}
+.ev.pend{outline:2px dashed var(--late);outline-offset:-2px}
+.mesv.pend,.tr.click.cols-lista.pend{outline:1.5px dashed var(--late);outline-offset:-2px}
+.strip a.strip-pend{color:var(--late);font-weight:800;text-decoration:underline}
+.toast.undo{display:flex;gap:14px;align-items:center;justify-content:space-between;box-sizing:border-box;width:max-content;max-width:92vw}
+.toast.undo button{flex:none;min-height:36px;padding:4px 12px;border:1px solid rgba(255,255,255,.6);border-radius:8px;background:transparent;color:#fff;font:inherit;font-weight:800;cursor:pointer}
+
+/* ===== botão "Mais" do menu (só no celular) ===== */
+.stab.mais,.maismenu{display:none}
+@media (max-width:700px){
+  .stabs a.stab.no-mais{display:none}
+  .stab.mais{display:flex;font-family:inherit}
+  .maismenu:not([hidden]){display:flex;flex-direction:column;position:fixed;right:8px;bottom:calc(72px + env(safe-area-inset-bottom,0px));z-index:17;min-width:200px;padding:6px;border-radius:14px;background:var(--surface);border:1px solid var(--border);box-shadow:0 8px 28px rgba(0,0,0,.25)}
+  .maismenu a{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 12px;border-radius:10px;color:var(--ink);font-weight:700;text-decoration:none}
+  .maismenu a.active{background:var(--accent-soft)}
+  .maismenu svg{width:22px;height:22px;flex:none}
 }

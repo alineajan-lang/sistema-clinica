@@ -150,3 +150,11 @@ body.rte-aberto{overflow:hidden}
 
 .sect .rte-area h3,.rte-area h3{text-transform:none!important;letter-spacing:normal!important;font-size:1.08em!important;color:inherit!important;margin:.9em 0 .2em!important}
 .sect .rte-area h4,.rte-area h4{text-transform:none!important;letter-spacing:normal!important;font-size:1em!important}
+
+/* ===== Fechar o dia ===== */
+.fd-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--bd)}
+.fd-hora{width:46px;font-variant-numeric:tabular-nums}
+.fd-quem{flex:1 1 200px;min-width:0}
+.fd-acoes{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.fd-alerta{color:#b3261e}
+@media (max-width:700px){.fd-quem{flex-basis:calc(100% - 60px)}.fd-acoes{flex-basis:100%;justify-content:flex-start}.fd-acoes button,.fd-acoes select{min-height:40px}}

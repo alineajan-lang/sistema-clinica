@@ -79,11 +79,26 @@ const TAB_ICO = {
   relatorios: '<path d="M5 20V10M11 20V4M17 20v-7M3 20h18"/>',
   areceber: '<circle cx="12" cy="12" r="9"/><path d="M14.5 9c-.6-1-1.5-1.4-2.5-1.4-1.5 0-2.6.8-2.6 2s1 1.7 2.6 2 2.6.8 2.6 2-1.1 2-2.6 2c-1.1 0-2-.5-2.6-1.5M12 6v1.6M12 16.4V18"/>',
   profissionais: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6.5 16c.6-1.6 1.6-2.3 2.5-2.3s1.9.7 2.5 2.3M14 10h4M14 13.5h3"/>',
-  rh: '<rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/>'
+  rh: '<rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+  fechar: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8L16.5 9.5"/>',
+  mais: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>'
 };
 function svgIco(k) { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "1.8"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round"); s.innerHTML = TAB_ICO[k]; return s; }
 function shell(conteudo, ativo) {
-  const nav = [["agenda", "Agenda"], ["pacientes", "Pacientes"]].concat(ehGestao() ? [["pacotes", "Pacotes"], ["areceber", "A receber"], ["relatorios", "Relatórios"], ["profissionais", "Profissionais"]] : []).concat([["rh", "Meu RH"]]);
+  const gestao = ehGestao();
+  const nav = [["agenda", "Agenda"]].concat(gestao ? [["fechar", "Fechar dia"]] : [], [["pacientes", "Pacientes"]], gestao ? [["pacotes", "Pacotes"], ["areceber", "A receber"], ["relatorios", "Relatórios"], ["profissionais", "Profissionais"]] : [], [["rh", "Meu RH"]]);
+  // no celular a gestão vê quatro abas; o resto fica no botão "Mais"
+  const noMais = gestao ? ["pacotes", "relatorios", "profissionais", "rh"] : [];
+  const aba = ([k, t]) => h("a", { href: "#/" + k, class: "stab" + (ativo === k ? " active" : "") + (noMais.includes(k) ? " no-mais" : "") }, svgIco(k), h("span", {}, t));
+  const menu = gestao ? h("div", { class: "maismenu", hidden: true }, nav.filter(([k]) => noMais.includes(k)).map(([k, t]) => h("a", { href: "#/" + k, class: ativo === k ? "active" : null, onclick: () => { menu.hidden = true; } }, svgIco(k), h("span", {}, t)))) : null;
+  const abreMais = e => {
+    e.stopPropagation();
+    menu.hidden = !menu.hidden;
+    e.currentTarget.setAttribute("aria-expanded", String(!menu.hidden));
+    const botao = e.currentTarget;
+    if (!menu.hidden) document.addEventListener("click", () => { menu.hidden = true; botao.setAttribute("aria-expanded", "false"); }, { once: true });
+  };
+  const mais = gestao ? h("button", { type: "button", class: "stab mais" + (noMais.includes(ativo) ? " active" : ""), "aria-expanded": "false", onclick: abreMais }, svgIco("mais"), h("span", {}, "Mais")) : null;
   const eid = c => (S.emps.find(e => e.codigo === c) || {}).id || "";
   const ctx = S.emp && S.emp === eid("atlas") ? "atlas" : S.emp ? "essencia" : "todas";
   document.body.dataset.emp = ctx;
@@ -92,9 +107,9 @@ function shell(conteudo, ativo) {
   const wide = ativo === "agenda";
   root.replaceChildren(h("div", { class: "app" },
     h("header", { class: "topbar" }, h("div", { class: "topin" }, logos,
-      h("nav", { class: "stabs" }, nav.map(([k, t]) => h("a", { href: "#/" + k, class: "stab" + (ativo === k ? " active" : "") }, svgIco(k), h("span", {}, t)))),
+      h("nav", { class: "stabs" }, nav.map(aba), mais),
       h("div", { class: "sfoot" }, sw, h("div", { class: "suser" }, h("span", { class: "snome", title: S.perfil.nome }, S.perfil.nome), h("div", { class: "slinks" }, h("a", { href: "#", onclick: e => { e.preventDefault(); ASSIN.telaMinha(); } }, "Minha assinatura"), h("a", { href: "#", onclick: e => { e.preventDefault(); RECUPERANDO = true; telaNovaSenha(); } }, "Alterar senha"), h("a", { href: "#", onclick: async e => { e.preventDefault(); await sb.auth.signOut(); } }, "Sair")))))),
-    h("main", { id: "main", class: "mainx" + (wide ? " wide" : "") }, conteudo)));
+    h("main", { id: "main", class: "mainx" + (wide ? " wide" : "") }, conteudo), menu));
 }
 function parseHash() { const [p, q] = (location.hash.slice(1) || "/agenda").split("?"); return { partes: p.split("/").filter(Boolean), q: new URLSearchParams(q || "") }; }
 async function rota() {
@@ -105,6 +120,7 @@ async function rota() {
   try {
     let el;
     if (v === "agenda") el = await vAgenda(q);
+    else if (v === "fechar" && ehGestao()) el = await vFecharDia(q);
     else if (v === "pacientes") el = await vPacientes(q);
     else if (v === "paciente") el = await vFicha(partes[1], q);
     else if (v === "pacotes" && ehGestao()) el = await vPacotes(q);

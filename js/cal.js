@@ -137,7 +137,7 @@
     days.forEach(d => {
       const its = cons.filter(c => c.data === d && (!cqn || norm(c.pacienteNome).indexOf(cqn) !== -1)).sort((a, b) => a.hora.localeCompare(b.hora));
       out += '<div class="mesc' + (d.slice(0, 7) !== mm ? " out" : "") + (d === hoje ? " today" : "") + '" data-act="goday" data-d="' + d + '"><div class="mesn">' + diaN(d) + (its.length ? "<small>" + its.length + "</small>" : "") + "</div>" +
-        its.slice(0, 3).map(c => '<div class="mesv" data-act="cons" data-id="' + esc(c.id) + '" style="--c:' + corProf(c.profissionalId) + '" title="' + esc(c.hora + " · " + c.pacienteNome + " · " + proNome(c.profissionalId)) + '"><b>' + esc(c.hora) + "</b> " + esc(nomeC(c.pacienteNome)) + "</div>").join("") + (its.length > 3 ? '<div class="mesm">+' + (its.length - 3) + " mais</div>" : "") + "</div>";
+        its.slice(0, 3).map(c => '<div class="mesv' + (pendente(c) ? " pend" : "") + '" data-act="cons" data-id="' + esc(c.id) + '" style="--c:' + corProf(c.profissionalId) + '" title="' + esc(c.hora + " · " + c.pacienteNome + " · " + proNome(c.profissionalId)) + '"><b>' + esc(c.hora) + "</b> " + esc(nomeC(c.pacienteNome)) + "</div>").join("") + (its.length > 3 ? '<div class="mesm">+' + (its.length - 3) + " mais</div>" : "") + "</div>";
     });
     return out + "</div></div>";
   }
@@ -148,10 +148,38 @@
     rows.forEach(c => {
       if (c.data !== cur) { cur = c.data; out += '<div class="tr foot" style="grid-template-columns:1fr;min-width:0;text-transform:capitalize">' + esc(diaSemana(c.data)) + (c.data === hojeISO() ? " · hoje" : "") + "</div>"; }
       const pr = S.profs.find(p => p.id === c.profissionalId) || { nome: "Profissional", id: c.profissionalId }, pb = pagBadge(c);
-      out += '<div class="tr click cols-lista" data-act="cons" data-id="' + esc(c.id) + '"><div>' + esc(c.hora) + " – " + esc(fromMin(toMin(c.hora) + c.duracao)) + '</div><div><div class="name">' + esc(c.pacienteNome) + "</div>" + (c.obs ? '<div class="meta">📝 ' + esc(c.obs) + "</div>" : "") + "</div><div>" + esc(c.servico) + (c.modalidade === "online" ? ' <span class="chip info">💻 online</span>' : "") + (c.pacoteNum ? '<div class="meta">Pacote #' + c.pacoteNum + ' ' + (pkDe(c) ? pkValHtml(pkDe(c).valor) + (pkDe(c).pos[c.id] ? ' · sessão ' + pkDe(c).pos[c.id] + '/' + pkDe(c).total : '') : '') + '</div>' : '') + '</div><div style="display:flex;align-items:center;gap:8px;min-width:0">' + avatar(pr) + "<span>" + esc(pr.nome) + '</span></div><div><span class="chip ' + (STCHIP[c.status] || "") + '">' + esc(STATUS[c.status] || c.status) + '</span></div><div class="num">' +
+      out += '<div class="tr click cols-lista' + (pendente(c) ? " pend" : "") + '" data-act="cons" data-id="' + esc(c.id) + '"><div>' + esc(c.hora) + " – " + esc(fromMin(toMin(c.hora) + c.duracao)) + '</div><div><div class="name">' + esc(c.pacienteNome) + "</div>" + (c.obs ? '<div class="meta">📝 ' + esc(c.obs) + "</div>" : "") + "</div><div>" + esc(c.servico) + (c.modalidade === "online" ? ' <span class="chip info">💻 online</span>' : "") + (c.pacoteNum ? '<div class="meta">Pacote #' + c.pacoteNum + ' ' + (pkDe(c) ? pkValHtml(pkDe(c).valor) + (pkDe(c).pos[c.id] ? ' · sessão ' + pkDe(c).pos[c.id] + '/' + pkDe(c).total : '') : '') + '</div>' : '') + '</div><div style="display:flex;align-items:center;gap:8px;min-width:0">' + avatar(pr) + "<span>" + esc(pr.nome) + '</span></div><div><span class="chip ' + (STCHIP[c.status] || "") + '">' + esc(STATUS[c.status] || c.status) + '</span></div><div class="num">' +
         ((c.valor > 0 && !CANC(c.status) && c.status !== "faltou") ? '<span class="chip ' + ((pb.txt === "pago" || pb.txt === "pacote") ? "ok" : "warn") + '">' + pb.txt + " · " + brl(c.valor) + "</span>" : "—") + "</div></div>";
     });
     return out + "</div>";
+  }
+
+  // Presença: consulta já iniciada e ainda sem Compareceu/Faltou/Desmarcou (mesma regra do "Fechar dia")
+  const aberta = st => st === "agendada" || st === "confirmada";
+  const pendente = c => ehGestao() && aberta(c.status) && c.data >= FD_INICIO && new Date(toISO(c.data, c.hora)) <= new Date();
+  const PRESENCA = { realizada: "Compareceu", faltou: "Faltou", cancelada_paciente: "Desmarcou" };
+  function barraDesfazer(msg, fn) {
+    const t = h("div", { class: "toast undo" }, h("span", {}, msg), h("button", { type: "button", onclick: () => { t.remove(); fn(); } }, "Desfazer"));
+    $("toasts").append(t); setTimeout(() => t.remove(), 8000);
+  }
+  async function marcaPresenca(el) {
+    const c = C.cons.find(x => x.id === el.dataset.id), novo = el.dataset.s; if (!c || !PRESENCA[novo]) return;
+    if (novo === "cancelada_paciente" && !confirm("Desmarcar " + c.pacienteNome + " (" + fmtData(toISO(c.data, c.hora)).slice(0, 5) + " às " + c.hora + ")?\n\nSó esta consulta é cancelada. As próximas continuam marcadas.")) return;
+    const box = el.closest(".mpres"); if (box) box.querySelectorAll("button").forEach(b => { b.disabled = true; });
+    const antes = c.status;
+    try {
+      const r = await ok(sb.from("agendamentos").update({ status: novo }).eq("id", c.id).in("status", ["agendada", "confirmada"]).select("id"));
+      if (!r.length) toast("Não foi marcado: a consulta já tinha sido alterada ou você não tem permissão.", true);
+      else barraDesfazer(c.pacienteNome + ": " + PRESENCA[novo], () => desfazPresenca(c.id, novo, antes));
+    } catch (e) { toast("Não foi marcado. " + e.message, true); }
+    await recarrega(true);
+  }
+  async function desfazPresenca(id, novo, antes) {
+    try {
+      const r = await ok(sb.from("agendamentos").update({ status: antes }).eq("id", id).eq("status", novo).select("id"));
+      if (!r.length) toast("Não deu para desfazer: a consulta já foi alterada.", true); else toast("Desfeito.");
+    } catch (e) { toast("Não deu para desfazer. " + e.message, true); }
+    await recarrega(true);
   }
 
   const isMob = () => window.innerWidth < 700;
@@ -170,7 +198,9 @@
         if (i.t === "b") { const todo = i.r.a === 0 && i.r.b === 1440, nome = (pro && i.b.criado_por !== S.perfil.id) ? "Horário bloqueado" : (i.b.comentario || "Bloqueio"); out += '<div class="mrow mblk" data-act="blq" data-id="' + esc(i.b.id) + '"><div class="mt">' + (todo ? "<b>Dia</b><small>todo</small>" : "<b>" + fromMin(i.r.a) + "</b><small>" + fromMin(i.r.b) + "</small>") + '</div><div class="mb"><div class="mn">🔒 ' + esc(nome) + "</div>" + (pro ? "" : '<div class="ms">' + (i.n > 1 ? i.n + " agendas" : esc(nomeC(proNome(i.b.profissional_id)))) + "</div>") + "</div><div></div></div>"; return; }
         const c = i.c, fim = fromMin(toMin(c.hora) + c.duracao), pb = pagBadge(c), pr = proNome(c.profissionalId);
         const pay = (c.valor > 0 && !CANC(c.status) && c.status !== "faltou" && gestao) ? '<span class="chip ' + ((pb.txt === "pago" || pb.txt === "pacote") ? "ok" : "warn") + '">' + pb.txt + "</span>" : "";
-        out += '<div class="mrow" data-act="cons" data-id="' + esc(c.id) + '" style="--c:' + corProf(c.profissionalId) + '"><div class="mt"><b>' + esc(c.hora) + "</b><small>" + esc(fim) + '</small></div><div class="mb"><div class="mn">' + esc(c.pacienteNome) + emk(c) + (c.modalidade === "online" ? ' <span class="chip info onl2">💻 online</span>' : "") + '</div><div class="ms">' + (pro ? "" : esc(nomeC(pr)) + " · ") + esc(c.servico || "Consulta") + (c.pacoteNum ? " · pacote #" + c.pacoteNum : "") + (c.obs ? " · 📝" : "") + '</div></div><div class="mr"><span class="chip ' + (STCHIP[c.status] || "") + '">' + esc(STATUS[c.status] || c.status) + "</span>" + pay + "</div></div>";
+        const pend = pendente(c), bt = (st, rot, cls) => '<button type="button"' + (cls ? ' class="' + cls + '"' : "") + ' data-act="presenca" data-s="' + st + '" data-id="' + esc(c.id) + '">' + rot + "</button>";
+        const pres = pend ? '<div class="mpres" data-act="nada">' + bt("realizada", "✓ Compareceu", "sim") + bt("faltou", "Faltou") + bt("cancelada_paciente", "Desmarcou") + "</div>" : "";
+        out += '<div class="mrow' + (pend ? " pend" : "") + '" data-act="cons" data-id="' + esc(c.id) + '" style="--c:' + corProf(c.profissionalId) + '"><div class="mt"><b>' + esc(c.hora) + "</b><small>" + esc(fim) + '</small></div><div class="mb"><div class="mn">' + esc(c.pacienteNome) + emk(c) + (c.modalidade === "online" ? ' <span class="chip info onl2">💻 online</span>' : "") + '</div><div class="ms">' + (pro ? "" : esc(nomeC(pr)) + " · ") + esc(c.servico || "Consulta") + (c.pacoteNum ? " · pacote #" + c.pacoteNum : "") + (c.obs ? " · 📝" : "") + '</div></div><div class="mr"><span class="chip ' + (STCHIP[c.status] || "") + '">' + esc(STATUS[c.status] || c.status) + "</span>" + pay + "</div>" + pres + "</div>";
       });
     });
     return out + "</div>";
@@ -196,7 +226,8 @@
     const cons = consVis().filter(c => days.indexOf(c.data) !== -1 && visP(c.profissionalId));
     const vis = cons.filter(c => !CANC(c.status)), recv = vis.reduce((a, c) => a + pagoTotal(c), 0), aber = vis.filter(c => c.status === "realizada").reduce((a, c) => a + saldoC(c), 0);
     const achou = cqn ? vis.filter(c => norm(c.pacienteNome).indexOf(cqn) !== -1).length : 0;
-    const strip = '<div class="strip"><span><b>' + vis.length + "</b> consulta" + (vis.length === 1 ? "" : "s") + " no período</span>" + (gestao ? "<span>Recebido <b>" + brl(recv) + "</b></span><span>A receber (realizadas) <b>" + brl(aber) + "</b></span>" : "") + (cqn ? "<span><b>" + achou + "</b> encontrada(s) para “" + esc(C.cq) + "”</span>" : (gestao ? "<span>Clique em um horário vazio para agendar.</span>" : "")) + "</div>";
+    const semPres = vis.filter(pendente).length;
+    const strip = '<div class="strip"><span><b>' + vis.length + "</b> consulta" + (vis.length === 1 ? "" : "s") + " no período</span>" + (gestao ? "<span>Recebido <b>" + brl(recv) + "</b></span><span>A receber (realizadas) <b>" + brl(aber) + "</b></span>" : "") + (cqn ? "<span><b>" + achou + "</b> encontrada(s) para “" + esc(C.cq) + "”</span>" : (gestao ? "<span>Clique em um horário vazio para agendar.</span>" : "")) + (semPres ? '<a class="strip-pend" href="#/fechar?d=tudo">' + semPres + " sem presença marcada aqui · ver todas ›</a>" : "") + "</div>";
     let corpo;
     if (mobile && C.mv === "lista") corpo = mobLista(cons, days, cqn);
     else if (!mobile && C.view === "mes") corpo = mesHtml(days, cons, cqn);
@@ -240,7 +271,7 @@
             if (hgt < 34) inner = '<b class="evn">' + esc(nm2) + "</b>";
             else if (hgt < 52) inner = '<b class="evn"><small>' + esc(e.hora) + "</small>" + esc(nm2) + "</b>";
             else inner = '<div class="evt"><span>' + (e._n >= 2 ? esc(e.hora) : esc(e.hora) + " - " + esc(fim)) + "</span>" + (e._n >= 3 ? "" : '<span class="evi">' + (e.obs ? "📝 " : "") + statusIcone(e.status) + "</span>") + '</div><b class="evn">' + esc(nm2) + '</b><span class="evm">' + (hgt >= 50 ? "<span>" + esc(e.servico) + "</span>" : "") + (e.pacoteNum ? "<span>Pacote #" + e.pacoteNum + " " + (pkDe(e) ? pkValHtml(pkDe(e).valor) : "") + (pkDe(e) && pkDe(e).pos[e.id] ? " sessão " + pkDe(e).pos[e.id] + "/" + pkDe(e).total : "") + "</span>" : "") + pay + "</span>";
-            return '<div class="ev c' + (empDoCons(e) === "Atlas" ? "A" : "E") + ' ' + (CANC(e.status) ? "cancelada" : esc(e.status)) + (hgt < 34 ? " one" : "") + (e._n > 1 ? " nar" : "") + (dim ? " dim" : "") + '"' + ((gestao || ehProf()) && !mobile ? ' draggable="true"' : "") + ' data-act="cons" data-id="' + esc(e.id) + '" style="--c:' + corProf(e.profissionalId) + ";top:" + top + "px;height:" + hgt + "px;left:calc(" + left + "% + 1px);width:calc(" + w + '% - 3px)" title="' + esc(e.hora + " · " + nome + " · " + e.servico + " · " + proNome(e.profissionalId) + " · " + (STATUS[e.status] || "")) + '">' + (!S.emp ? emk(e) : "") + (e.modalidade === "online" ? '<i class="onl" title="Atendimento online">💻</i>' : "") + inner + "</div>";
+            return '<div class="ev c' + (empDoCons(e) === "Atlas" ? "A" : "E") + ' ' + (CANC(e.status) ? "cancelada" : esc(e.status)) + (hgt < 34 ? " one" : "") + (e._n > 1 ? " nar" : "") + (dim ? " dim" : "") + (pendente(e) ? " pend" : "") + '"' + ((gestao || ehProf()) && !mobile ? ' draggable="true"' : "") + ' data-act="cons" data-id="' + esc(e.id) + '" style="--c:' + corProf(e.profissionalId) + ";top:" + top + "px;height:" + hgt + "px;left:calc(" + left + "% + 1px);width:calc(" + w + '% - 3px)" title="' + esc(e.hora + " · " + nome + " · " + e.servico + " · " + proNome(e.profissionalId) + " · " + (STATUS[e.status] || "")) + '">' + (!S.emp ? emk(e) : "") + (e.modalidade === "online" ? '<i class="onl" title="Atendimento online">💻</i>' : "") + inner + "</div>";
           }).join("");
           const line = (d === hoje && nowMin >= HSTART * 60 && nowMin < HEND * 60) ? '<div class="nowline" style="top:' + ((nowMin - HSTART * 60) / 60 * HH) + 'px"></div>' : "";
           return '<div class="col' + (d === hoje ? " today" : "") + '" data-act="slot" data-d="' + d + '"' + (df.p ? ' data-p="' + esc(df.p.id) + '"' : "") + ' style="height:' + total + 'px">' + blHtml + evHtml + line + "</div>";
@@ -304,8 +335,8 @@
     const servs = S.servs.filter(s => s.ativo);
     const body = (c ? '<div class="fbanner ' + (empDoCons(c) === "Atlas" ? "a" : "e") + '">PACIENTE ' + (empDoCons(c) === "Atlas" ? "DA ATLAS" : "DA ESSÊNCIA") + "</div>" : "") + (c ? '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="chip ' + (STCHIP[d.status] || "") + '">' + esc(STATUS[d.status]) + "</span>" + (gestao ? '<span class="chip ' + (pst === "Paga" ? "ok" : (pst === "Sem valor" ? "" : "warn")) + '">' + pst + "</span>" : "") + '<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:13px">' + avatar(pro0) + esc(pro0.nome) + "</span></div>" : "") +
       '<div class="sect"><h3>Paciente</h3><div class="field"><label for="fPacQ">Nome</label><input id="fPacQ" type="text" autocomplete="off" placeholder="Buscar paciente" value="' + esc(d.pacienteNome) + '"' + bloqPac + '><div class="sug" id="sug" hidden></div></div>' + (c && d.pacienteId ? '<div><a class="btn btn-ghost btn-sm" href="#/paciente/' + esc(d.pacienteId) + (prof ? "?t=prontuario" : "") + '">Ver ficha e prontuário</a></div>' : "") + "</div>" +
-      '<div class="sect"><h3>Detalhes da consulta</h3>' + (c ? '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" data-act="quick" data-s="confirmada">Confirmar</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="realizada">Marcar realizada</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="faltou">Faltou</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="cancelada_paciente">Cancelou</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="cancelada_clinica">Clínica cancelou</button></div>' : "") +
-      '<div class="two"><div class="field"><label for="fPro">Profissional</label><select id="fPro"' + bloqPro + ">" + S.profs.filter(p => p.ativo).map(p => opt(p.id, p.nome, p.id === d.profissionalId)).join("") + '</select></div><div class="field"><label for="fSt">Situação</label><select id="fSt">' + Object.entries(STATUS).map(([k, t]) => opt(k, t, d.status === k)).join("") + "</select></div></div>" +
+      '<div class="sect"><h3>Detalhes da consulta</h3>' + (c && prof && d.status === "agendada" ? '<div><button class="btn btn-ghost btn-sm" data-act="quick" data-s="confirmada">Confirmar</button></div>' : "") + (c && !prof ? '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" data-act="quick" data-s="confirmada">Confirmar</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="realizada">Marcar realizada</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="faltou">Faltou</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="cancelada_paciente">Cancelou</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="cancelada_clinica">Clínica cancelou</button></div>' : "") +
+      '<div class="two"><div class="field"><label for="fPro">Profissional</label><select id="fPro"' + bloqPro + ">" + S.profs.filter(p => p.ativo).map(p => opt(p.id, p.nome, p.id === d.profissionalId)).join("") + '</select></div><div class="field"><label for="fSt">Situação</label><select id="fSt"' + (prof ? " disabled" : "") + ">" + Object.entries(STATUS).map(([k, t]) => opt(k, t, d.status === k)).join("") + "</select></div></div>" + (prof ? '<div class="note">Você pode só confirmar. Presença, falta e cancelamento são marcados pela recepção.</div>' : "") +
       '<div class="three"><div class="field"><label for="fData">Data</label><input id="fData" type="date" value="' + esc(d.data) + '"' + bloq + '></div><div class="field"><label for="fHora">Hora</label><input id="fHora" type="time" step="900" value="' + esc(d.hora) + '"' + bloq + '></div><div class="field"><label for="fDur">Duração (min)</label><input id="fDur" type="number" step="5" min="5" value="' + esc(d.duracao) + '"' + bloq + "></div></div>" +
       '<div class="note" id="fConf" hidden style="font-weight:700"></div>' +
       '<div class="three"><div class="field"><label for="fServ">Serviço</label><input id="fServ" type="text" list="servList" value="' + esc(d.servico) + '"' + bloq + '></div><div class="field"><label for="fValor">Valor (R$)</label><input id="fValor" type="number" step="0.01" value="' + esc(d.valor) + '"' + bloq + '></div><div class="field"><label for="fMod">Atendimento</label><select id="fMod">' + opt("presencial", "Presencial", d.modalidade !== "online") + opt("online", "💻 Online", d.modalidade === "online") + "</select></div></div></div>" +
@@ -464,12 +495,14 @@
     const M = C.modal; if (!M) return;
     let msgF = "";
     if (ehProf()) { // profissional agenda e remarca apenas os próprios pacientes, na própria agenda
-      const st0 = statusOverride || val("fSt") || "agendada";
+      const c0s = M.id ? C.cons.find(x => x.id === M.id) : null, atual = c0s ? c0s.status : "agendada";
+      const st0 = statusOverride === "confirmada" && atual === "agendada" ? "confirmada" : atual;
       if (!val("fData") || !val("fHora")) return toast("Informe a data e a hora.", true);
       if (!CANC(st0)) { const cf0 = conflito(M.id, S.perfil.profissional_id, val("fData"), val("fHora"), val("fDur")); if (cf0) { aviso(); return toast("Você já tem um paciente nesse horário.", true); } }
       const s0 = S.servs.find(x => norm(x.nome) === norm(val("fServ"))), ini0 = new Date(toISO(val("fData"), val("fHora"))), fim0 = new Date(ini0.getTime() + (Number(val("fDur")) || 60) * 60000);
       const base = { servico_id: s0 ? s0.id : null, inicio: ini0.toISOString(), fim: fim0.toISOString(), status: st0, valor: Number(val("fValor")) || 0, comentario: val("fObs") || null, modalidade: val("fMod") || "presencial" };
       if (M.id) {
+        if (st0 === atual) delete base.status; // não reescreve a situação que a recepção marcou
         const c0p = C.cons.find(x => x.id === M.id), cancP = decideCancProx(st0), reagP = decideReagProx(c0p, st0);
         if (CANC(st0)) { await ok(sb.from("agendamentos").update(base).eq("id", M.id)); if (cancP) msgF += await cancelaProximas(st0); }
         else if (c0p && $("fProx") && $("fProx").checked) msgF += await salvaMaisProximas(c0p, { data: val("fData"), hora: val("fHora"), dur: val("fDur"), pro: c0p.profissionalId, servId: s0 ? s0.id : "", valor: val("fValor"), mod: val("fMod") || "presencial" }, base);
@@ -616,6 +649,7 @@
     cons(el, ev) { ev.stopPropagation(); abreCons(el.dataset.id); }, newcons() { abreCons(null, { data: C.anchor }); }, newblq() { abreBlq(null, { pro: ehProf() ? S.perfil.profissional_id : "*" }); },
     blq(el, ev) { ev.stopPropagation(); abreBlq(el.dataset.id); },
     slot(el, ev) { if (!(ehGestao() || ehProf()) || ev.target.closest(".ev,.bl")) return; const r = el.getBoundingClientRect(), y = ev.clientY - r.top, mins = Math.round((HSTART * 60 + y / C.hh * 60) / 15) * 15; abreCons(null, { data: el.dataset.d, hora: fromMin(Math.max(0, Math.min(1425, mins))), pro: el.dataset.p || undefined }); },
+    presenca(el, ev) { ev.stopPropagation(); marcaPresenca(el).catch(e => toast(e.message, true)); }, nada() {},
     confirmar(el, ev) { ev.stopPropagation(); ok(sb.from("agendamentos").update({ status: "confirmada" }).eq("id", el.dataset.id)).then(() => { toast("Consulta confirmada."); return recarrega(true); }).catch(e => toast(e.message, true)); },
     espera() { abreEspera().catch(e => toast(e.message, true)); }, espsalvar() { salvaEspera().catch(e => toast(e.message, true)); },
     espagendar(el) { const e = (C.espera || []).find(x => x.id === el.dataset.id); if (!e) return; fecha(); abreCons(null, { nome: e.nome, pid: e.paciente_id || "", pro: e.profissional_id || undefined, data: C.anchor }); },
