@@ -64,19 +64,24 @@
     if (!force && C.range && C.anchor >= C.range[0] && addDias(C.anchor, 7) < C.range[1]) return;
     // mês do anchor (+ margens da semana) — recarrega quando sair dele
     const a = toISO(ini, "00:00"), b = toISO(fim, "00:00");
-    const [ags, bl] = await Promise.all([
-      ok(sb.from("agendamentos").select("*,paciente:pacientes(nome),servico:servicos(nome),pacote:pacotes(numero),pagamentos(id,valor,forma,pago_em)").gte("inicio", a).lt("inicio", b).order("inicio").limit(3000)),
-      ok(sb.from("bloqueios").select("*").lt("inicio", b).gt("fim", a).limit(3000))]);
-    C.cons = ags.map(mapAg); C.blq = bl; C.range = [ini, fim];
-    await carregaPk(ags);
+    const seq = (C.seq = (C.seq || 0) + 1); C.busy = (C.busy || 0) + 1;
+    try {
+      const [ags, bl] = await Promise.all([
+        ok(sb.from("agendamentos").select("*,paciente:pacientes(nome),servico:servicos(nome),pacote:pacotes(numero),pagamentos(id,valor,forma,pago_em)").gte("inicio", a).lt("inicio", b).order("inicio").limit(3000)),
+        ok(sb.from("bloqueios").select("*").lt("inicio", b).gt("fim", a).limit(3000))]);
+      const pk = await carregaPk(ags);
+      if (seq !== C.seq) return; // já há uma busca mais nova: não sobrescreve com dado antigo
+      C.cons = ags.map(mapAg); C.blq = bl; C.pk = pk; C.range = [ini, fim];
+    } finally { C.busy--; }
   }
   async function carregaPk(ags) {
-    const ids = [...new Set(ags.filter(a => a.pacote_id).map(a => a.pacote_id))]; C.pk = {};
+    const ids = [...new Set(ags.filter(a => a.pacote_id).map(a => a.pacote_id))], pk = {};
     for (let i = 0; i < ids.length; i += 60) {
       const ch = ids.slice(i, i + 60);
       const [pcs, ss] = await Promise.all([ok(sb.from("pacotes").select("id,numero,tipo,sessoes_total,valor,valor_pago,vendido_em").in("id", ch)), ok(sb.from("agendamentos").select("id,pacote_id,inicio,status").in("pacote_id", ch).order("inicio").limit(2000))]);
-      pcs.forEach(p => { const st = pkStats(p.sessoes_total, ss.filter(x => x.pacote_id === p.id)); C.pk[p.id] = Object.assign({ numero: p.numero, tipo: p.tipo, valor: p.valor }, st); });
+      pcs.forEach(p => { const st = pkStats(p.sessoes_total, ss.filter(x => x.pacote_id === p.id)); pk[p.id] = Object.assign({ numero: p.numero, tipo: p.tipo, valor: p.valor }, st); });
     }
+    return pk;
   }
   const pkDe = c => c.pacoteId && C.pk && C.pk[c.pacoteId];
   const consVis = () => C.cons.filter(c => dentro(c) && profAtivo(c.profissionalId) && !CANC(c.status) && (!C.mod || (c.modalidade || "presencial") === C.mod));
@@ -228,6 +233,12 @@
     const achou = cqn ? vis.filter(c => norm(c.pacienteNome).indexOf(cqn) !== -1).length : 0;
     const semPres = vis.filter(pendente).length;
     const strip = '<div class="strip"><span><b>' + vis.length + "</b> consulta" + (vis.length === 1 ? "" : "s") + " no período</span>" + (gestao ? "<span>Recebido <b>" + brl(recv) + "</b></span><span>A receber (realizadas) <b>" + brl(aber) + "</b></span>" : "") + (cqn ? "<span><b>" + achou + "</b> encontrada(s) para “" + esc(C.cq) + "”</span>" : (gestao ? "<span>Clique em um horário vazio para agendar.</span>" : "")) + (semPres ? '<a class="strip-pend" href="#/fechar?d=tudo">' + semPres + " sem presença marcada aqui · ver todas ›</a>" : "") + "</div>";
+    const doPeriodo = C.cons.filter(c => days.indexOf(c.data) !== -1 && profAtivo(c.profissionalId) && !CANC(c.status)), ocultas = doPeriodo.length - cons.length;
+    const motivos = ocultas > 0 ? [
+      S.emp && doPeriodo.some(c => c.empresaId !== S.emp) && ("só " + (empCod(S.emp) === "atlas" ? "Atlas" : "Essência") + " selecionada"),
+      doPeriodo.some(c => C.hideP[c.profissionalId]) && "profissional desmarcado em Agendas",
+      C.area && "filtro de especialidade", C.mod && "filtro de endereço"].filter(Boolean) : [];
+    const aviso = ocultas > 0 ? '<div class="ocultas" role="alert"><span><b>' + ocultas + "</b> consulta" + (ocultas === 1 ? " oculta" : "s ocultas") + " neste período: " + esc(motivos.join(", ")) + '.</span><button type="button" class="btn btn-primary btn-sm" data-act="vertudo">Mostrar todas</button></div>' : "";
     let corpo;
     if (mobile && C.mv === "lista") corpo = mobLista(cons, days, cqn);
     else if (!mobile && C.view === "mes") corpo = mesHtml(days, cons, cqn);
@@ -279,14 +290,25 @@
         corpo = '<div class="calwrap' + (mobile ? " mv-" + C.mv : "") + '" id="calwrap"><div class="cal" style="min-width:' + (gw + n * minc) + 'px">' + head + '<div class="calbody" style="grid-template-columns:' + grid + '">' + gutter + cols + "</div></div></div>";
       }
     }
-    return '<div class="agwrap">' + side + '<div class="agmain">' + tb + strip + corpo + "</div></div>";
+    return '<div class="agwrap">' + side + '<div class="agmain">' + tb + strip + aviso + corpo + "</div></div>";
   }
   function pinta() {
     const raiz = $("calroot"); if (!raiz) return;
     const f = document.activeElement, kid = f && f.id === "cqIn" ? f.selectionStart : null, cw = $("calwrap"), sc = cw ? { t: cw.scrollTop, l: cw.scrollLeft } : null;
-    raiz.innerHTML = html();
+    const lado = raiz.querySelector(".agside"), ls = lado ? lado.scrollTop : 0, aq = $("agQ") ? $("agQ").value : "";
+    raiz.innerHTML = html(); C.pintado = assinatura();
+    if (ls && raiz.querySelector(".agside")) raiz.querySelector(".agside").scrollTop = ls;
+    if (aq && $("agQ")) { $("agQ").value = aq; $("agQ").dispatchEvent(new Event("input", { bubbles: true })); }
     if (kid !== null && $("cqIn")) { $("cqIn").focus(); try { $("cqIn").setSelectionRange(kid, kid); } catch (e) {} }
     const w = $("calwrap"); if (w) { if (sc) { w.scrollTop = sc.t; w.scrollLeft = sc.l; } else w.scrollTop = Math.max(0, (8 - HSTART) * C.hh - 10); }
+  }
+  const assinatura = () => JSON.stringify([C.cons, C.blq, C.pk]);
+  // A tela se atualiza sozinha, para o que foi marcado em outro computador aparecer sem recarregar a página
+  async function atualiza() {
+    const ocupado = () => { const f = document.activeElement; return !$("calroot") || document.hidden || !C.range || C.busy || C.modal || arrasta || document.body.classList.contains("drawer-open") || (f && f.id !== "cqIn" && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName)); };
+    if (ocupado()) return;
+    try { await carrega(true); } catch (e) { return; }
+    if (assinatura() !== C.pintado && !ocupado()) pinta();
   }
   async function recarrega(force) { try { await carrega(force); } catch (e) { toast(e.message, true); } pinta(); }
 
@@ -646,6 +668,7 @@
     sidetoggle() { C.sideOpen = !C.sideOpen; pinta(); }, minipick(el) { C.anchor = el.dataset.d; recarrega(); },
     minav(el) { const [y, m] = C.miniM.split("-").map(Number), d = new Date(Date.UTC(y, m - 1 + (+el.dataset.n), 1)); C.miniM = d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1); C.miniFor = C.anchor; pinta(); },
     agtoggle(el) { C.hideP[el.dataset.id] = !el.checked; salvaPrefs(); pinta(); }, agall() { C.hideP = {}; salvaPrefs(); pinta(); },
+    vertudo() { C.hideP = {}; C.area = ""; C.mod = ""; salvaPrefs(); if (S.emp) setEmp(""); else pinta(); },
     cons(el, ev) { ev.stopPropagation(); abreCons(el.dataset.id); }, newcons() { abreCons(null, { data: C.anchor }); }, newblq() { abreBlq(null, { pro: ehProf() ? S.perfil.profissional_id : "*" }); },
     blq(el, ev) { ev.stopPropagation(); abreBlq(el.dataset.id); },
     slot(el, ev) { if (!(ehGestao() || ehProf()) || ev.target.closest(".ev,.bl")) return; const r = el.getBoundingClientRect(), y = ev.clientY - r.top, mins = Math.round((HSTART * 60 + y / C.hh * 60) / 15) * 15; abreCons(null, { data: el.dataset.d, hora: fromMin(Math.max(0, Math.min(1425, mins))), pro: el.dataset.p || undefined }); },
@@ -668,6 +691,7 @@
 
   document.addEventListener("click", ev => { if (ev.target.id === "drclose" || ev.target.id === "dscrim") fecha(); });
   C.html = html; C.pinta = pinta;
+  setInterval(atualiza, 180000); window.addEventListener("focus", atualiza); document.addEventListener("visibilitychange", atualiza);
   window.calMontar = async function () {
     const raiz = document.createElement("div"); raiz.id = "calroot"; raiz.innerHTML = '<div class="empty">Carregando agenda…</div>';
     C.range = null; setTimeout(async () => { try { await carrega(true); } catch (e) { toast(e.message, true); } pinta(); }, 0);
