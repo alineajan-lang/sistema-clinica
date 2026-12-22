@@ -23,7 +23,7 @@
 
   const areaDe = id => (S.profs.find(p => p.id === id) || {}).area;
   const visP = id => !C.hideP[id] && (!C.area || areaDe(id) === C.area);
-  const profsAtivos = () => S.profs.filter(p => p.ativo && atendeEm(p));
+  const profsAtivos = () => S.profs.filter(p => p.ativo); // a agenda mostra sempre as duas empresas; o seletor Essência/Atlas vale para o resto do sistema
   // Cada profissional tem sempre a MESMA cor (Essência e Atlas), em qualquer login: a cor sai da posição fixa do nome nesta lista
   const ORDEM_COR = ["aline araujo", "ana barbara", "ana beatriz", "ana cristina", "ana paula", "cesar alcantara", "dayana flores", "angela maria", "edilcileia lima", "evellyn silva", "florence amanda", "flavia libia", "fernanda manuela", "hethelen awdry", "jhoanne luz", "juliana carolina", "juliane assuncao", "luis filipe", "mayna leal", "rebeca guimaraes", "ricardo oliveira", "rosemeire simoes"];
   const chaveCor = n => norm(String(n || "")).replace(/^dra?\.\s*/, "").split(/\s+/).filter(Boolean).slice(0, 2).join(" ");
@@ -42,7 +42,6 @@
   const quitado = c => (Number(c.valor) || 0) <= 0 || saldoC(c) <= 0;
   const pagBadge = c => { if (c.pacoteId) return { cls: "", txt: "pacote" }; if (quitado(c)) return { cls: "", txt: "pago" }; return pagoTotal(c) > 0 ? { cls: " pend", txt: "parcial" } : { cls: " pend", txt: "a receber" }; };
   const proNome = id => (S.profs.find(p => p.id === id) || {}).nome || "Profissional";
-  const dentro = (c) => !S.emp || c.empresaId === S.emp;
   const profAtivo = id => { const p = S.profs.find(x => x.id === id); return !p || p.ativo; };
   const empCods = p => (p.empresas || []).map(id => (S.emps.find(e => e.id === id) || {}).codigo);
   const empTipo = p => { const c = empCods(p), e = c.includes("essencia"), a = c.includes("atlas"); return e && a ? "ea" : (a ? "a" : "e"); };
@@ -84,7 +83,7 @@
     return pk;
   }
   const pkDe = c => c.pacoteId && C.pk && C.pk[c.pacoteId];
-  const consVis = () => C.cons.filter(c => dentro(c) && profAtivo(c.profissionalId) && !CANC(c.status) && (!C.mod || (c.modalidade || "presencial") === C.mod));
+  const consVis = () => C.cons.filter(c => profAtivo(c.profissionalId) && !CANC(c.status) && (!C.mod || (c.modalidade || "presencial") === C.mod));
   function blqDia(b, d) {
     const ds = new Date(toISO(d, "00:00")).getTime(), de = ds + 86400000, s = new Date(b.inicio).getTime(), e = new Date(b.fim).getTime();
     if (e <= ds || s >= de) return null;
@@ -235,7 +234,6 @@
     const strip = '<div class="strip"><span><b>' + vis.length + "</b> consulta" + (vis.length === 1 ? "" : "s") + " no período</span>" + (gestao ? "<span>Recebido <b>" + brl(recv) + "</b></span><span>A receber (realizadas) <b>" + brl(aber) + "</b></span>" : "") + (cqn ? "<span><b>" + achou + "</b> encontrada(s) para “" + esc(C.cq) + "”</span>" : (gestao ? "<span>Clique em um horário vazio para agendar.</span>" : "")) + (semPres ? '<a class="strip-pend" href="#/fechar?d=tudo">' + semPres + " sem presença marcada aqui · ver todas ›</a>" : "") + "</div>";
     const doPeriodo = C.cons.filter(c => days.indexOf(c.data) !== -1 && profAtivo(c.profissionalId) && !CANC(c.status)), ocultas = doPeriodo.length - cons.length;
     const motivos = ocultas > 0 ? [
-      S.emp && doPeriodo.some(c => c.empresaId !== S.emp) && ("só " + (empCod(S.emp) === "atlas" ? "Atlas" : "Essência") + " selecionada"),
       doPeriodo.some(c => C.hideP[c.profissionalId]) && "profissional desmarcado em Agendas",
       C.area && "filtro de especialidade", C.mod && "filtro de endereço"].filter(Boolean) : [];
     const aviso = ocultas > 0 ? '<div class="ocultas" role="alert"><span><b>' + ocultas + "</b> consulta" + (ocultas === 1 ? " oculta" : "s ocultas") + " neste período: " + esc(motivos.join(", ")) + '.</span><button type="button" class="btn btn-primary btn-sm" data-act="vertudo">Mostrar todas</button></div>' : "";
@@ -246,7 +244,7 @@
     else {
       let defs;
       if (C.view === "prof" && !mobile) {
-        const base = S.profs.filter(p => p.ativo && visP(p.id) && (atendeEm(p) || cons.some(c => c.profissionalId === p.id)));
+        const base = S.profs.filter(p => p.ativo && visP(p.id));
         const com = base.filter(p => cons.some(c => c.profissionalId === p.id) || C.blq.some(b => b.profissional_id === p.id && blqDia(b, days[0])));
         defs = ((C.allCols || !com.length) ? base : com).map(p => ({ d: days[0], p }));
       } else defs = days.map(d => ({ d, p: null }));
@@ -282,7 +280,7 @@
             if (hgt < 34) inner = '<b class="evn">' + esc(nm2) + "</b>";
             else if (hgt < 52) inner = '<b class="evn"><small>' + esc(e.hora) + "</small>" + esc(nm2) + "</b>";
             else inner = '<div class="evt"><span>' + (e._n >= 2 ? esc(e.hora) : esc(e.hora) + " - " + esc(fim)) + "</span>" + (e._n >= 3 ? "" : '<span class="evi">' + (e.obs ? "📝 " : "") + statusIcone(e.status) + "</span>") + '</div><b class="evn">' + esc(nm2) + '</b><span class="evm">' + (hgt >= 50 ? "<span>" + esc(e.servico) + "</span>" : "") + (e.pacoteNum ? "<span>Pacote #" + e.pacoteNum + " " + (pkDe(e) ? pkValHtml(pkDe(e).valor) : "") + (pkDe(e) && pkDe(e).pos[e.id] ? " sessão " + pkDe(e).pos[e.id] + "/" + pkDe(e).total : "") + "</span>" : "") + pay + "</span>";
-            return '<div class="ev c' + (empDoCons(e) === "Atlas" ? "A" : "E") + ' ' + (CANC(e.status) ? "cancelada" : esc(e.status)) + (hgt < 34 ? " one" : "") + (e._n > 1 ? " nar" : "") + (dim ? " dim" : "") + (pendente(e) ? " pend" : "") + '"' + ((gestao || ehProf()) && !mobile ? ' draggable="true"' : "") + ' data-act="cons" data-id="' + esc(e.id) + '" style="--c:' + corProf(e.profissionalId) + ";top:" + top + "px;height:" + hgt + "px;left:calc(" + left + "% + 1px);width:calc(" + w + '% - 3px)" title="' + esc(e.hora + " · " + nome + " · " + e.servico + " · " + proNome(e.profissionalId) + " · " + (STATUS[e.status] || "")) + '">' + (!S.emp ? emk(e) : "") + (e.modalidade === "online" ? '<i class="onl" title="Atendimento online">💻</i>' : "") + inner + "</div>";
+            return '<div class="ev c' + (empDoCons(e) === "Atlas" ? "A" : "E") + ' ' + (CANC(e.status) ? "cancelada" : esc(e.status)) + (hgt < 34 ? " one" : "") + (e._n > 1 ? " nar" : "") + (dim ? " dim" : "") + (pendente(e) ? " pend" : "") + '"' + ((gestao || ehProf()) && !mobile ? ' draggable="true"' : "") + ' data-act="cons" data-id="' + esc(e.id) + '" style="--c:' + corProf(e.profissionalId) + ";top:" + top + "px;height:" + hgt + "px;left:calc(" + left + "% + 1px);width:calc(" + w + '% - 3px)" title="' + esc(e.hora + " · " + nome + " · " + e.servico + " · " + proNome(e.profissionalId) + " · " + (STATUS[e.status] || "")) + '">' + emk(e) + (e.modalidade === "online" ? '<i class="onl" title="Atendimento online">💻</i>' : "") + inner + "</div>";
           }).join("");
           const line = (d === hoje && nowMin >= HSTART * 60 && nowMin < HEND * 60) ? '<div class="nowline" style="top:' + ((nowMin - HSTART * 60) / 60 * HH) + 'px"></div>' : "";
           return '<div class="col' + (d === hoje ? " today" : "") + '" data-act="slot" data-d="' + d + '"' + (df.p ? ' data-p="' + esc(df.p.id) + '"' : "") + ' style="height:' + total + 'px">' + blHtml + evHtml + line + "</div>";
@@ -606,7 +604,7 @@
     if (ate < dia) return toast("O último dia deve ser igual ou depois do primeiro.", true);
     const nDias = Math.round((new Date(ate + "T12:00:00-04:00") - new Date(dia + "T12:00:00-04:00")) / 864e5) + 1;
     if (nDias > 366) return toast("Escolha no máximo um ano de cada vez.", true);
-    const ids = pro === "*" ? S.profs.filter(p => p.ativo && atendeEm(p)).map(p => p.id) : [pro];
+    const ids = pro === "*" ? S.profs.filter(p => p.ativo).map(p => p.id) : [pro];
     // períodos a bloquear: dia todo contínuo = um só registro; horário fixo ou "pular fim de semana" = um registro por dia
     let spans = [];
     if (C.modal.blq) spans = [[dia, t ? ate : dia]];
@@ -668,7 +666,7 @@
     sidetoggle() { C.sideOpen = !C.sideOpen; pinta(); }, minipick(el) { C.anchor = el.dataset.d; recarrega(); },
     minav(el) { const [y, m] = C.miniM.split("-").map(Number), d = new Date(Date.UTC(y, m - 1 + (+el.dataset.n), 1)); C.miniM = d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1); C.miniFor = C.anchor; pinta(); },
     agtoggle(el) { C.hideP[el.dataset.id] = !el.checked; salvaPrefs(); pinta(); }, agall() { C.hideP = {}; salvaPrefs(); pinta(); },
-    vertudo() { C.hideP = {}; C.area = ""; C.mod = ""; salvaPrefs(); if (S.emp) setEmp(""); else pinta(); },
+    vertudo() { C.hideP = {}; C.area = ""; C.mod = ""; salvaPrefs(); pinta(); },
     cons(el, ev) { ev.stopPropagation(); abreCons(el.dataset.id); }, newcons() { abreCons(null, { data: C.anchor }); }, newblq() { abreBlq(null, { pro: ehProf() ? S.perfil.profissional_id : "*" }); },
     blq(el, ev) { ev.stopPropagation(); abreBlq(el.dataset.id); },
     slot(el, ev) { if (!(ehGestao() || ehProf()) || ev.target.closest(".ev,.bl")) return; const r = el.getBoundingClientRect(), y = ev.clientY - r.top, mins = Math.round((HSTART * 60 + y / C.hh * 60) / 15) * 15; abreCons(null, { data: el.dataset.d, hora: fromMin(Math.max(0, Math.min(1425, mins))), pro: el.dataset.p || undefined }); },

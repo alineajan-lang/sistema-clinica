@@ -64,7 +64,11 @@ function telaNovaSenha() {
 
 // ================= BASE / ROTAS =================
 async function carregarBase() {
-  const { data: { user } } = await sb.auth.getUser();
+  const { data: { user }, error: semLogin } = await sb.auth.getUser();
+  if (!user) { // login salvo venceu ou não deu para confirmar (só descarta a sessão se o servidor recusou)
+    if (semLogin && (semLogin.status === 401 || semLogin.status === 403)) await sb.auth.signOut({ scope: "local" });
+    return telaLogin("Não foi possível confirmar seu login. Entre novamente.");
+  }
   const { data: perfil } = await sb.from("perfis").select("*").eq("id", user.id).maybeSingle();
   if (!perfil || !perfil.ativo) { await sb.auth.signOut(); return telaLogin("Seu usuário ainda não tem acesso ao sistema. Fale com a administração."); }
   S.perfil = perfil; S.trocar = false; // a senha padrão (nome + 2026) é a senha definitiva: nunca exigir troca
