@@ -1,6 +1,6 @@
 // Meu RH: ponto, espelho, contracheques, férias e banco de horas (CLT) · recibos de repasse (PJ).
 // Cada pessoa vê só o que é dela (regras no banco); a administração vê e edita tudo.
-const RH = { aba: "equipe", colab: "", comp: "", ciclo: "" };
+const RH = { aba: "equipe", colab: "", comp: "", mp: "", ciclo: "" };
 const RH_MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const RH_SEM = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const RH_TIPOCQ = { mensal: "Mensal", "13_1": "13º – 1ª parcela", "13_2": "13º – 2ª parcela", ferias: "Férias", outro: "Outro" };
@@ -43,33 +43,73 @@ function rhINSS(base) {
   return r2(t);
 }
 // ---- espelho do mês (calculado das batidas aprovadas) ----
+// pares entrada→saída de um dia; batida repetida em até 10 min é ignorada, mais que isso é registro faltando
+function rhParDia(bs) {
+  let trab = 0, aberto = null, fechou = null, semSaida = false, semEntrada = false;
+  const perto = (a, b) => a && new Date(b) - new Date(a) <= 600000;
+  bs.forEach(p => {
+    if (p.tipo === "entrada") { if (aberto && !perto(aberto, p.momento)) semSaida = true; aberto = p.momento; }
+    else if (aberto) { trab += (new Date(p.momento) - new Date(aberto)) / 60000; aberto = null; fechou = p.momento; }
+    else if (!perto(fechou, p.momento)) semEntrada = true;
+  });
+  return { trab: Math.round(trab), aberto, semSaida, semEntrada };
+}
+const rhPrevisto = (c, ocs, d) => ocs.some(o => o.data === d && o.tipo !== "falta") || (c.admissao && d < c.admissao) ? 0 : Number((c.jornada || {})[rhDow(d)] || 0);
+function rhCalcEspelho(c, comp, todosPts, todasOcs) {
+  const dias = rhDias(comp), hoje = hojeISO();
+  const pts = todosPts.filter(p => diaDe(p.momento).startsWith(comp)), ocs = todasOcs.filter(o => o.data.startsWith(comp));
+  const linhas = dias.map(d => {
+    const doDia = pts.filter(p => diaDe(p.momento) === d), bs = doDia.filter(p => p.status === "ok"), par = rhParDia(bs);
+    const oc = ocs.filter(o => o.data === d), falta = oc.some(o => o.tipo === "falta");
+    const previsto = d > hoje ? 0 : rhPrevisto(c, ocs, d), andamento = d === hoje;
+    // dia passado sem registro completo fica fora do saldo até o ajuste (falta lançada conta como falta)
+    let corrigir = "";
+    if (d < hoje && !falta && !(c.admissao && d < c.admissao))
+      corrigir = par.aberto || par.semSaida ? "sem saída" : par.semEntrada ? "sem entrada" : previsto > 0 && !bs.length ? "sem batida" : "";
+    if (corrigir && doDia.some(p => p.status === "pendente")) corrigir += " (ajuste aguardando)";
+    const conta = d < hoje && !corrigir;
+    let saldo = conta ? par.trab - previsto : 0; if (Math.abs(saldo) <= 10) saldo = 0; // tolerância de 10 min/dia (art. 58 §1º CLT)
+    const obs = oc.map(o => RH_OCOR[o.tipo] + (o.descricao ? " (" + o.descricao + ")" : ""));
+    if (corrigir) obs.push("A corrigir: " + corrigir);
+    if (andamento && (bs.length || previsto)) obs.push("Em andamento");
+    return { d, s: RH_SEM[rhDow(d)], b: bs.map(p => (p.tipo === "entrada" ? "E " : "S ") + hhmm(p.momento)).join("  "), t: par.trab, p: previsto, sd: saldo, o: obs.join("; "), ab: !!par.aberto, f: falta, cr: !!corrigir, an: andamento, conta };
+  });
+  const tot = { trab: 0, prev: 0, saldo: 0, faltas: 0, diasTrab: 0, corrigir: 0 };
+  linhas.forEach(l => { tot.trab += l.t; if (l.conta) tot.prev += l.p; tot.saldo += l.sd; if (l.f) tot.faltas++; if (l.t > 0) tot.diasTrab++; if (l.cr) tot.corrigir++; });
+  return { comp, nome: c.nome, linhas, tot, pendentes: pts.filter(p => p.status === "pendente").length, ocs };
+}
 async function rhEspelho(c, comp) {
-  const dias = rhDias(comp), de = dias[0], fim = dias[dias.length - 1], hoje = hojeISO();
+  const dias = rhDias(comp), de = dias[0], fim = dias[dias.length - 1];
   const [pts, ocs] = await Promise.all([
     ok(sb.from("rh_ponto").select("*").eq("colaborador_id", c.id).gte("momento", toISO(de, "00:00")).lt("momento", toISO(addDias(fim, 1), "00:00")).order("momento")),
     ok(sb.from("rh_ocorrencias").select("*").eq("colaborador_id", c.id).gte("data", de).lte("data", fim).order("data"))]);
-  const jor = c.jornada || {};
-  const linhas = dias.map(d => {
-    const bs = pts.filter(p => diaDe(p.momento) === d && p.status === "ok");
-    let trab = 0, aberto = null;
-    bs.forEach(p => { if (p.tipo === "entrada") aberto = p.momento; else if (aberto) { trab += (new Date(p.momento) - new Date(aberto)) / 60000; aberto = null; } });
-    trab = Math.round(trab);
-    const oc = ocs.filter(o => o.data === d), justif = oc.some(o => o.tipo !== "falta");
-    const antes = c.admissao && d < c.admissao;
-    const previsto = justif || antes || d > hoje ? 0 : Number(jor[rhDow(d)] || 0);
-    let saldo = d > hoje ? 0 : trab - previsto; if (Math.abs(saldo) <= 10) saldo = 0; // tolerância de 10 min/dia (art. 58 §1º CLT)
-    return { d, s: RH_SEM[rhDow(d)], b: bs.map(p => (p.tipo === "entrada" ? "E " : "S ") + hhmm(p.momento)).join("  "), t: trab, p: previsto, sd: saldo, o: oc.map(o => RH_OCOR[o.tipo] + (o.descricao ? " (" + o.descricao + ")" : "")).join("; "), ab: !!aberto, f: oc.some(o => o.tipo === "falta") };
-  });
-  const tot = { trab: 0, prev: 0, saldo: 0, faltas: 0, diasTrab: 0 };
-  linhas.forEach(l => { tot.trab += l.t; tot.prev += l.p; tot.saldo += l.sd; if (l.f) tot.faltas++; if (l.t > 0) tot.diasTrab++; });
-  return { comp, nome: c.nome, linhas, tot, pendentes: pts.filter(p => p.status === "pendente").length, ocs };
+  return rhCalcEspelho(c, comp, pts, ocs);
 }
+// ---- horas: hoje, semana e banco (fechamentos lançados + meses ainda em aberto) ----
+const rhDadosHoras = ids => Promise.all(["rh_ponto", "rh_ocorrencias", "rh_banco_horas"].map((t, i) => todosOsDados(() => sb.from(t).select("*").in("colaborador_id", ids).order(i ? "data" : "momento").order("id"))));
+function rhResumoHoras(c, pts, ocs, bh) {
+  const hoje = hojeISO(), comp = hoje.slice(0, 7), meu = l => l.filter(x => x.colaborador_id === c.id), pt = meu(pts), oc = meu(ocs), mov = meu(bh);
+  const fechados = new Set(mov.filter(b => b.origem === "espelho").map(b => b.data.slice(0, 7)));
+  const comps = new Set([comp].concat(pt.map(p => diaDe(p.momento).slice(0, 7)), oc.map(o => o.data.slice(0, 7))));
+  const abertos = [...comps].filter(k => k <= comp && !fechados.has(k)).sort().map(k => rhCalcEspelho(c, k, pt, oc));
+  const soma = (l, f) => l.reduce((s, x) => s + f(x), 0);
+  const lancado = soma(mov, b => b.minutos), aberto = soma(abertos, e => e.tot.saldo);
+  const doDia = d => rhParDia(pt.filter(p => p.status === "ok" && diaDe(p.momento) === d)), par = doDia(hoje);
+  const agora = () => par.trab + (par.aberto ? Math.max(0, Math.round((Date.now() - new Date(par.aberto)) / 60000)) : 0);
+  const seg = addDias(hoje, -((rhDow(hoje) + 6) % 7)), semana = Array.from({ length: 7 }, (_, i) => addDias(seg, i));
+  const antes = soma(semana.filter(d => d < hoje), d => doDia(d).trab);
+  return { abertos, mov, lancado, aberto, banco: lancado + aberto, corrigir: [].concat(...abertos.map(e => e.linhas.filter(l => l.cr))),
+    mes: abertos.find(e => e.comp === comp) || rhCalcEspelho(c, comp, pt, oc),
+    hoje: { par, agora, prev: rhPrevisto(c, oc, hoje) }, semana: { agora: () => antes + agora(), prev: soma(semana, d => rhPrevisto(c, oc, d)) } };
+}
+const rhDiasTxt = l => l.length + " dia(s): " + l.slice(-6).map(x => rhDt(x.d).slice(0, 5)).join(", ") + (l.length > 6 ? " e outros" : "");
 function rhTabEspelho(e) {
-  const vis = e.linhas.filter(l => l.b || l.p || l.o || l.t);
-  return h("div", {}, h("div", { class: "kpis" }, rhKpi("Trabalhado", rhMin(e.tot.trab)), rhKpi("Previsto", rhMin(e.tot.prev)), rhKpi("Saldo do mês", rhMin(e.tot.saldo), "vai para o banco de horas"), rhKpi("Dias com ponto", e.tot.diasTrab)),
+  const vis = e.linhas.filter(l => l.b || l.p || l.o || l.t), atual = e.comp === hojeISO().slice(0, 7);
+  return h("div", {}, h("div", { class: "kpis" }, rhKpi("Trabalhado", rhMin(e.tot.trab)), rhKpi("Previsto", rhMin(e.tot.prev), "dias já fechados"), rhKpi("Saldo do mês", rhMin(e.tot.saldo), atual ? "até ontem" : "vai para o banco de horas"), rhKpi("Dias com ponto", e.tot.diasTrab)),
+    e.tot.corrigir > 0 && h("div", { class: "warn" }, "A corrigir, " + rhDiasTxt(e.linhas.filter(l => l.cr)) + ". Ficam fora do saldo até o ajuste."),
     e.pendentes > 0 && h("div", { class: "warn" }, e.pendentes + " ajuste(s) aguardando aprovação da administração (ainda não entram na conta)."),
     vis.length ? h("div", { class: "tw" }, h("table", {}, h("thead", {}, h("tr", {}, ["Dia", "Batidas", "Trabalhado", "Previsto", "Saldo", "Ocorrência"].map((t, i) => h("th", { class: i >= 2 && i <= 4 ? "right" : "" }, t)))),
-      h("tbody", {}, vis.map(l => h("tr", {}, h("td", { class: "nowrap" }, rhDt(l.d).slice(0, 5) + " " + l.s), h("td", {}, l.b + (l.ab ? "  (sem saída)" : "")), h("td", { class: "right nowrap" }, rhMin(l.t)), h("td", { class: "right nowrap" }, rhMin(l.p)), h("td", { class: "right nowrap" }, l.sd ? rhMin(l.sd) : "—"), h("td", { class: "small" }, l.o)))))) : vazio("Nenhum registro neste mês."));
+      h("tbody", {}, vis.map(l => h("tr", { style: l.cr ? "background:#fff3e0;color:#5c3b00" : false }, h("td", { class: "nowrap" }, rhDt(l.d).slice(0, 5) + " " + l.s), h("td", {}, l.b), h("td", { class: "right nowrap" }, rhMin(l.t)), h("td", { class: "right nowrap" }, rhMin(l.p)), h("td", { class: "right nowrap" }, l.sd ? rhMin(l.sd) : "—"), h("td", { class: "small" }, l.o)))))) : vazio("Nenhum registro neste mês."));
 }
 const rhKpi = (t, v, s) => h("div", { class: "kpi" }, h("div", { class: "kpi-t" }, t), h("div", { class: "kpi-v" }, v), s && h("div", { class: "small muted" }, s));
 const rhChip = st => h("span", { class: "chip " + ({ rascunho: "agendada", liberado: "rosa", assinado: "realizada", pendente: "rosa", recusado: "faltou", ok: "realizada", prevista: "agendada", aprovada: "rosa", gozada: "realizada", cancelada: "faltou" }[st] || "") }, ({ rascunho: "rascunho", liberado: "para assinar", assinado: "assinado", pendente: "aguardando", recusado: "recusado", ok: "ok" }[st] || st));
@@ -104,7 +144,7 @@ async function rhGerarItens(c, comp) {
   if (bon) itens.push({ d: "Bonificação", r: "", p: r2(bon), x: 0 });
   const descFalta = e.tot.faltas ? r2(sal / 30 * e.tot.faltas) : 0;
   if (descFalta) itens.push({ d: "Faltas não justificadas", r: e.tot.faltas + " dia(s)", p: 0, x: descFalta });
-  const base = r2(sal - descFalta), inss = rhINSS(base), info = { base_inss: base, inss, fgts: r2(base * 0.08), dias_trab: e.tot.diasTrab, faltas: e.tot.faltas, pagamento: c.pagamento || "" };
+  const base = r2(sal - descFalta), inss = rhINSS(base), info = { base_inss: base, inss, fgts: r2(base * 0.08), dias_trab: e.tot.diasTrab, faltas: e.tot.faltas, corrigir: e.tot.corrigir, pagamento: c.pagamento || "" };
   if (c.inss_modo === "desconta") itens.push({ d: "INSS", r: (inss / (base || 1) * 100).toFixed(2).replace(".", ",") + "%", p: 0, x: inss });
   else if (c.inss_modo === "reembolsa") { itens.push({ d: "INSS", r: (inss / (base || 1) * 100).toFixed(2).replace(".", ",") + "%", p: 0, x: inss }); itens.push({ d: "Reembolso do INSS (pago pela clínica)", r: "", p: inss, x: 0 }); }
   else info.inss_empresa = inss;
@@ -247,18 +287,19 @@ async function rhCLT(c) {
   const root = h("div", {}); let compSel = hojeISO().slice(0, 7), relogio;
   async function render() {
     const hoje = hojeISO(), comp = hoje.slice(0, 7), ant = rhCompAnt(comp);
-    const [pts, cqs, fer, bh, esps, docs] = await Promise.all([
-      ok(sb.from("rh_ponto").select("*").eq("colaborador_id", c.id).gte("momento", toISO(addDias(hoje, -1), "00:00")).lt("momento", toISO(addDias(hoje, 1), "00:00")).order("momento")),
+    const [[pts, ocs, bh], cqs, fer, esps, docs] = await Promise.all([
+      rhDadosHoras([c.id]),
       ok(sb.from("rh_contracheques").select("*").eq("colaborador_id", c.id).order("competencia", { ascending: false }).limit(36)),
       ok(sb.from("rh_ferias").select("*").eq("colaborador_id", c.id).neq("status", "cancelada").order("inicio", { ascending: false })),
-      ok(sb.from("rh_banco_horas").select("*").eq("colaborador_id", c.id).order("data", { ascending: false })),
       ok(sb.from("rh_espelhos").select("competencia,dados,assin,codigo,assinado_em").eq("colaborador_id", c.id).order("competencia", { ascending: false }).limit(24)),
       ok(sb.from("rh_documentos").select("*").eq("colaborador_id", c.id).order("criado_em", { ascending: false }))]);
-    const validas = pts.filter(p => p.status === "ok"), ultimo = validas[validas.length - 1];
+    // o botão olha só as batidas de hoje (saída esquecida ontem não vira "saída" hoje)
+    const deHoje = pts.filter(p => diaDe(p.momento) === hoje), validas = deHoje.filter(p => p.status !== "recusado"), ultimo = validas[validas.length - 1];
     const prox = !ultimo || ultimo.tipo === "saida" ? "entrada" : "saida";
-    const deHoje = pts.filter(p => diaDe(p.momento) === hoje);
+    const r = rhResumoHoras(c, pts, ocs, bh);
+    const kHoje = rhKpi("Hoje", rhMin(r.hoje.agora()), r.hoje.prev ? "de " + rhMin(r.hoje.prev) : "sem jornada hoje"), kSem = rhKpi("Esta semana", rhMin(r.semana.agora()), "de " + rhMin(r.semana.prev));
     clearInterval(relogio); const hora = h("div", { style: "font-size:2.2rem;font-weight:700;letter-spacing:1px" }, hhmm(new Date()));
-    relogio = setInterval(() => { if (!document.body.contains(hora)) return clearInterval(relogio); hora.textContent = hhmm(new Date()); }, 15000);
+    relogio = setInterval(() => { if (!document.body.contains(hora)) return clearInterval(relogio); hora.textContent = hhmm(new Date()); kHoje.children[1].textContent = rhMin(r.hoje.agora()); kSem.children[1].textContent = rhMin(r.semana.agora()); }, 15000);
     const bater = h("button", { class: "btn-p", style: "font-size:1.15rem;padding:14px 28px;min-width:240px", onclick: async ev => {
       if (ultimo && Date.now() - new Date(ultimo.momento) < 120000 && !confirm("Você bateu o ponto há menos de 2 minutos. Registrar de novo?")) return;
       ev.target.disabled = true;
@@ -269,7 +310,9 @@ async function rhCLT(c) {
     const cardPonto = h("div", { class: "card", style: "text-align:center" }, h("div", { class: "small muted" }, diaSemana(hoje)), hora,
       h("div", { style: "margin:12px 0" }, bater), h("div", { class: "small muted" }, "O horário é o do servidor, no momento do clique. Esqueceu? Peça o ajuste, que vai para aprovação."),
       h("div", { class: "row", style: "justify-content:center;margin-top:10px;flex-wrap:wrap;gap:6px" }, deHoje.length ? deHoje.map(p => h("span", { class: "chip " + (p.status === "ok" ? "realizada" : p.status === "pendente" ? "rosa" : "faltou") }, (p.tipo === "entrada" ? "Entrada " : "Saída ") + hhmm(p.momento) + (p.status !== "ok" ? " · " + (p.status === "pendente" ? "aguardando" : "recusado") : ""))) : h("span", { class: "muted small" }, "Nenhuma batida hoje.")),
-      h("div", { style: "margin-top:10px" }, esqueci));
+      h("div", { style: "margin-top:10px" }, esqueci),
+      h("div", { class: "kpis", style: "margin:14px 0 0" }, kHoje, kSem, rhKpi("Banco de horas", rhMin(r.banco), "provisório, até ontem")),
+      r.corrigir.length > 0 && h("div", { class: "warn", style: "text-align:left" }, "Sem registro completo, " + rhDiasTxt(r.corrigir) + ". Não entram no banco até o ajuste. ", h("button", { class: "btn-s", onclick: () => rhModalAjuste(c, render, false, r.corrigir[r.corrigir.length - 1].d) }, "Pedir ajuste")));
     // espelho
     const assinados = Object.fromEntries(esps.filter(e => e.assin).map(e => [e.competencia, e]));
     const aviso = !assinados[ant] && (!c.admissao || c.admissao.slice(0, 7) <= ant) && h("div", { class: "warn" }, "O espelho de " + rhCompTxt(ant) + " está pronto para você conferir e assinar. ", h("button", { class: "btn-s", onclick: () => { compSel = ant; render(); } }, "Ver"));
@@ -280,7 +323,7 @@ async function rhCLT(c) {
       rhTabEspelho(e),
       h("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap" },
         assinado ? h("span", { class: "chip realizada" }, "Assinado em " + fmtDataHora(assinado.assinado_em) + " · código " + assinado.codigo)
-          : compSel < comp ? h("button", { class: "btn-p", onclick: () => modal("Assinar o espelho de " + rhCompTxt(compSel), h("p", {}, "Confira as batidas. Ao assinar, você confirma que os registros de " + rhCompTxt(compSel) + " estão corretos. Se algo estiver errado, peça o ajuste antes."),
+          : compSel < comp ? h("button", { class: "btn-p", onclick: () => modal("Assinar o espelho de " + rhCompTxt(compSel), h("div", {}, h("p", {}, "Confira as batidas. Ao assinar, você confirma que os registros de " + rhCompTxt(compSel) + " estão corretos. Se algo estiver errado, peça o ajuste antes."), e.tot.corrigir > 0 && h("div", { class: "warn" }, "Há " + e.tot.corrigir + " dia(s) a corrigir neste mês.")),
             [{ t: "Cancelar" }, { t: "Assinar", p: true, f: async () => { const ok2 = await rhAssinar(c, { espelho: e.comp, linhas: e.linhas, tot: e.tot }, a => sb.rpc("rh_assinar_espelho", { p_comp: e.comp, p_dados: { linhas: e.linhas, tot: e.tot }, p_assin: a })); if (ok2 === false) return false; render(); } }]) }, "Assinar espelho")
             : h("span", { class: "small muted" }, "O espelho do mês atual pode ser assinado quando o mês terminar."),
         h("button", { onclick: async () => { try { await rhPdfEspelho(c, assinado ? Object.assign({}, e, (assinado.dados || {})) : e, assinado && assinado.assin); } catch (er) { toast(er.message, true); } } }, "⬇ PDF")));
@@ -289,10 +332,9 @@ async function rhCLT(c) {
       h("div", { class: "row", style: "gap:6px;justify-content:flex-end" }, h("button", { class: q.status === "liberado" ? "btn-p" : "btn-s", onclick: () => rhVerDoc("Contracheque · " + RH_TIPOCQ[q.tipo] + " · " + rhCompTxt(q.competencia), rhCorpoCQ(q),
         [{ t: "Fechar" }, { t: "⬇ PDF", f: async () => { await rhPdfContracheque(c, q); return false; } }].concat(q.status === "liberado" ? [{ t: "Assinar", p: true, f: async () => { const r = await rhAssinar(c, { contracheque: q.id, competencia: q.competencia, tipo: q.tipo, itens: q.itens, liquido: q.liquido }, a => sb.rpc("rh_assinar", { p_tipo: "contracheque", p_id: q.id, p_assin: a })); if (r === false) return false; render(); } }] : [])) }, q.status === "liberado" ? "Ver e assinar" : "Ver"))]), [2], "Nenhum contracheque liberado ainda."));
     // férias, banco, valores, documentos
-    const saldoBH = bh.reduce((s, b) => s + b.minutos, 0);
     const cardFer = h("div", { class: "card" }, h("h2", {}, "Férias"), rhTabela(["Período", "Dias", "Abono", "Pagamento até", "Situação"], fer.map(f => [rhDt(f.inicio) + " a " + rhDt(addDias(f.inicio, f.dias - 1)), f.dias, f.abono_dias || "—", rhDt(f.pagamento_em) || "—", rhChip(f.status)]), [1], "Nenhuma férias lançada."));
-    const cardBH = h("div", { class: "card" }, h("h2", {}, "Banco de horas"), h("div", { class: "kpis" }, rhKpi("Saldo", rhMin(saldoBH), saldoBH >= 0 ? "a seu favor" : "a compensar")),
-      rhTabela(["Data", "Horas", "Motivo"], bh.slice(0, 20).map(b => [rhDt(b.data), rhMin(b.minutos), b.motivo || ""]), [1], "Sem lançamentos."));
+    const cardBH = h("div", { class: "card" }, h("h2", {}, "Banco de horas"), h("div", { class: "kpis" }, rhKpi("Saldo até ontem", rhMin(r.banco), r.banco >= 0 ? "a seu favor" : "a compensar"), rhKpi("Já fechado", rhMin(r.lancado)), rhKpi("Em aberto", rhMin(r.aberto), "provisório")),
+      rhTabela(["Data", "Horas", "Motivo"], r.abertos.slice().reverse().filter(x => x.tot.saldo).map(x => [rhCompTxt(x.comp), rhMin(x.tot.saldo), h("span", { class: "chip agendada" }, "em aberto")]).concat(r.mov.slice().reverse().slice(0, 20).map(b => [rhDt(b.data), rhMin(b.minutos), b.motivo || ""])), [1], "Sem lançamentos."));
     const kv = [["Cargo", c.cargo], ["Admissão", rhDt(c.admissao)], ["Salário", brl(c.salario)], Number(c.bonificacao) ? ["Bonificação", brl(c.bonificacao)] : null, Number(c.vt_dia) ? ["Vale-transporte", brl(c.vt_dia) + " por dia trabalhado"] : null, ["INSS", RH_INSS[c.inss_modo]], ["Pagamento", c.pagamento], ["Pix", c.pix]].filter(x => x && x[1]);
     const cardVal = h("div", { class: "card" }, h("h2", {}, "Meus dados e valores"), h("div", { class: "kv" }, kv.map(([k, v]) => [h("div", {}, k), h("div", {}, v)])));
     const cardDocs = docs.length > 0 && h("div", { class: "card" }, h("h2", {}, "Documentos"), docs.map(d => h("div", {}, d.url ? h("a", { href: d.url, target: "_blank", rel: "noopener" }, d.titulo) : d.titulo)));
@@ -300,8 +342,8 @@ async function rhCLT(c) {
   }
   await render(); return root;
 }
-function rhModalAjuste(c, depois, admin) {
-  const hoje = hojeISO(), iData = h("input", { type: "date", value: hoje, max: hoje }), iHora = h("input", { type: "time" }), sTipo = sel([["entrada", "Entrada"], ["saida", "Saída"]], "entrada"), iMot = h("textarea", { rows: 2, placeholder: admin ? "Motivo do lançamento" : "Ex.: esqueci de bater a saída; saí às 18:05" });
+function rhModalAjuste(c, depois, admin, dia) {
+  const hoje = hojeISO(), iData = h("input", { type: "date", value: dia || hoje, max: hoje }), iHora = h("input", { type: "time" }), sTipo = sel([["entrada", "Entrada"], ["saida", "Saída"]], "entrada"), iMot = h("textarea", { rows: 2, placeholder: admin ? "Motivo do lançamento" : "Ex.: esqueci de bater a saída; saí às 18:05" });
   modal(admin ? "Lançar batida para " + c.nome : "Pedir ajuste de ponto", h("div", {}, h("div", { class: "row" }, campo("Dia", iData), campo("Horário", iHora), campo("Tipo", sTipo)), campo("Motivo", iMot),
     !admin && h("p", { class: "small muted" }, "O ajuste só entra no espelho depois que a administração aprovar.")),
     [{ t: "Cancelar" }, { t: admin ? "Lançar" : "Enviar pedido", p: true, f: async () => {
@@ -335,7 +377,7 @@ async function rhPJ(c) {
 // ---------------- Administração ----------------
 async function rhAdmin() {
   const root = h("div", {});
-  const ABAS = [["equipe", "Equipe"], ["ponto", "Ponto"], ["contracheques", "Contracheques"], ["ferias", "Férias"], ["banco", "Banco de horas"], ["recibos", "Recibos PJ"]];
+  const ABAS = [["equipe", "Equipe"], ["ponto", "Ponto e horas"], ["contracheques", "Contracheques"], ["ferias", "Férias"], ["banco", "Banco de horas"], ["recibos", "Recibos PJ"]];
   async function render() {
     const colabs = await ok(sb.from("rh_colaboradores").select("*").order("nome"));
     const ativos = colabs.filter(c => c.ativo), clt = ativos.filter(c => c.vinculo === "clt"), pj = ativos.filter(c => c.vinculo === "pj");
@@ -355,7 +397,7 @@ async function rhAdmin() {
   await render(); return root;
 }
 const rhSelColab = (lista, onch) => { if (!lista.find(c => c.id === RH.colab)) RH.colab = lista[0] ? lista[0].id : ""; return sel(lista.map(c => [c.id, c.nome]), RH.colab, { onchange: ev => { RH.colab = ev.target.value; onch(); } }); };
-const rhSelComp = (onch, n) => { const l = []; for (let k = hojeISO().slice(0, 7), i = 0; i < (n || 14); i++, k = rhCompAnt(k)) l.push(k); if (!RH.comp) RH.comp = l[1]; return sel(l.map(k => [k, rhCompTxt(k)]), RH.comp, { onchange: ev => { RH.comp = ev.target.value; onch(); } }); };
+const rhSelComp = (onch, n, chave) => { const l = [], q = chave || "comp"; for (let k = hojeISO().slice(0, 7), i = 0; i < (n || 14); i++, k = rhCompAnt(k)) l.push(k); if (!RH[q]) RH[q] = l[q === "mp" ? 0 : 1]; return sel(l.map(k => [k, rhCompTxt(k)]), RH[q], { onchange: ev => { RH[q] = ev.target.value; onch(); } }); };
 function rhAbaEquipe(colabs, render) {
   return h("div", { class: "card" }, h("div", { class: "row" }, h("h2", { class: "grow" }, "Equipe"), h("button", { class: "btn-p", onclick: () => rhModalColab(null, render) }, "+ Colaborador")),
     rhTabela(["Nome", "Vínculo", "Cargo", "Valores", "Login", ""], colabs.map(c => [h("b", {}, c.nome) , c.vinculo === "clt" ? "CLT" : "PJ", c.cargo || "", c.vinculo === "clt" ? brl(c.salario) + (Number(c.bonificacao) ? " + " + brl(c.bonificacao) : "") : "repasse da agenda", c.perfil_id ? "sim" : h("span", { class: "muted" }, "sem login"),
@@ -397,28 +439,45 @@ async function rhModalColab(c, render) {
       toast("Cadastro salvo."); render();
     } }], "760px");
 }
+// uma linha por pessoa: hoje, mês, banco e o que precisa de atenção
+function rhCardResumo(clt, pts, ocs, bh, render) {
+  const comp = hojeISO().slice(0, 7);
+  const abrir = (c, mes) => { RH.colab = c.id; RH.mp = mes; render(); };
+  const aviso = (txt, cls, f) => h("button", { class: "chip " + cls, style: "border:0;cursor:pointer;width:auto", onclick: f }, txt);
+  const linhas = clt.map(c => {
+    const r = rhResumoHoras(c, pts, ocs, bh), par = r.hoje.par, pend = pts.filter(p => p.colaborador_id === c.id && p.status === "pendente").length;
+    const fechar = r.abertos.find(e => e.comp < comp && (e.tot.trab || e.tot.saldo));
+    const hoje = par.aberto ? "desde " + hhmm(par.aberto) + " · " + rhMin(r.hoje.agora()) : par.trab ? "saiu · " + rhMin(par.trab) : r.hoje.prev ? "sem batida" : "—";
+    const avisos = [r.corrigir.length && aviso(r.corrigir.length + " a corrigir", "faltou", () => abrir(c, r.corrigir[0].d.slice(0, 7))), pend && h("span", { class: "chip rosa" }, pend + " para aprovar"), fechar && aviso("fechar " + rhCompTxt(fechar.comp), "agendada", () => abrir(c, fechar.comp))].filter(Boolean);
+    const nome = h("div", {}, h("a", { href: "#", onclick: ev => { ev.preventDefault(); abrir(c, comp); } }, h("b", {}, c.nome)), avisos.length > 0 && h("div", { style: "display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin-top:4px" }, avisos));
+    return [nome, h("b", {}, rhMin(r.banco)), rhMin(r.mes.tot.saldo), h("span", { class: "nowrap" }, hoje), rhMin(r.mes.tot.trab), rhMin(r.mes.tot.prev)];
+  });
+  return h("div", { class: "card" }, h("h2", {}, "Resumo de horas · " + rhCompTxt(comp)), rhTabela(["Colaborador", "Banco", "Saldo do mês", "Hoje", "Trabalhado", "Previsto"], linhas, [1, 2, 4, 5]),
+    h("p", { class: "small muted" }, "Saldo e banco vão até ontem, com tolerância de 10 min por dia. Banco = fechamentos lançados + meses em aberto (provisório). Dias sem registro completo ficam fora. Toque no nome para ver o espelho."));
+}
 async function rhAbaPonto(clt, colabs, pend, render) {
   const nome = id => (colabs.find(c => c.id === id) || {}).nome || "";
   const cardPend = h("div", { class: "card" }, h("h2", {}, "Ajustes aguardando aprovação"), rhTabela(["Colaborador", "Dia e hora", "Tipo", "Motivo", ""], pend.map(p => [nome(p.colaborador_id), fmtDataHora(p.momento), p.tipo === "entrada" ? "Entrada" : "Saída", p.motivo || "",
     h("div", { class: "row", style: "gap:6px;justify-content:flex-end" }, h("button", { class: "btn-p", onclick: async () => { await ok(sb.from("rh_ponto").update({ status: "ok" }).eq("id", p.id)); toast("Aprovado."); render(); } }, "Aprovar"), h("button", { class: "btn-d", onclick: async () => { await ok(sb.from("rh_ponto").update({ status: "recusado" }).eq("id", p.id)); toast("Recusado."); render(); } }, "Recusar"))]), [], "Nenhum ajuste pendente."));
   if (!clt.length) return h("div", {}, cardPend, h("div", { class: "card" }, vazio("Nenhum colaborador CLT ativo.")));
-  const sC = rhSelColab(clt, render), sM = rhSelComp(render), c = clt.find(x => x.id === RH.colab);
-  const [e, esp] = await Promise.all([rhEspelho(c, RH.comp), ok(sb.from("rh_espelhos").select("*").eq("colaborador_id", c.id).eq("competencia", RH.comp).maybeSingle())]);
-  const passado = RH.comp < hojeISO().slice(0, 7);
-  const lancar = passado && !(esp && esp.lancado_banco) && h("button", { onclick: async () => {
-    if (!confirm("Lançar " + rhMin(e.tot.saldo) + " no banco de horas de " + c.nome + "?")) return;
-    await ok(sb.from("rh_banco_horas").insert({ colaborador_id: c.id, data: rhDias(RH.comp).slice(-1)[0], minutos: e.tot.saldo, motivo: "Saldo do espelho de " + rhCompTxt(RH.comp), origem: "espelho" }));
-    if (esp) await ok(sb.from("rh_espelhos").update({ lancado_banco: true }).eq("id", esp.id)); else await ok(sb.from("rh_espelhos").insert({ colaborador_id: c.id, competencia: RH.comp, dados: { linhas: e.linhas, tot: e.tot }, lancado_banco: true }));
+  const sC = rhSelColab(clt, render), sM = rhSelComp(render, 14, "mp"), c = clt.find(x => x.id === RH.colab);
+  const [[pts, ocs, bh], esp] = await Promise.all([rhDadosHoras(clt.map(x => x.id)), ok(sb.from("rh_espelhos").select("*").eq("colaborador_id", c.id).eq("competencia", RH.mp).maybeSingle())]);
+  const e = rhCalcEspelho(c, RH.mp, pts.filter(p => p.colaborador_id === c.id), ocs.filter(o => o.colaborador_id === c.id));
+  const passado = RH.mp < hojeISO().slice(0, 7), jaLancado = bh.some(b => b.colaborador_id === c.id && b.origem === "espelho" && b.data.slice(0, 7) === RH.mp);
+  const lancar = passado && !jaLancado && h("button", { onclick: async () => {
+    if (!confirm("Lançar " + rhMin(e.tot.saldo) + " no banco de horas de " + c.nome + "?" + (e.tot.corrigir ? "\n\nAtenção: " + e.tot.corrigir + " dia(s) a corrigir ficam FORA desse valor. Se corrigir depois, remova o lançamento em Banco de horas e lance de novo." : ""))) return;
+    await ok(sb.from("rh_banco_horas").insert({ colaborador_id: c.id, data: rhDias(RH.mp).slice(-1)[0], minutos: e.tot.saldo, motivo: "Saldo do espelho de " + rhCompTxt(RH.mp), origem: "espelho" }));
+    if (esp) await ok(sb.from("rh_espelhos").update({ lancado_banco: true }).eq("id", esp.id)); else await ok(sb.from("rh_espelhos").insert({ colaborador_id: c.id, competencia: RH.mp, dados: { linhas: e.linhas, tot: e.tot }, lancado_banco: true }));
     toast("Saldo lançado no banco de horas."); render();
   } }, "Lançar saldo no banco de horas");
   const iD = h("input", { type: "date" }), sT = sel(Object.entries(RH_OCOR), "atestado"), iDs = h("input", { placeholder: "Descrição (ex.: atestado SPA Alvorada, 2 dias)" });
-  const cardOc = h("div", { class: "card" }, h("h2", {}, "Ocorrências de " + rhCompTxt(RH.comp)), h("p", { class: "small muted" }, "Atestado, abono, folga e feriado zeram a jornada prevista do dia. Falta desconta 1/30 do salário no contracheque."),
+  const cardOc = h("div", { class: "card" }, h("h2", {}, "Ocorrências de " + rhCompTxt(RH.mp)), h("p", { class: "small muted" }, "Atestado, abono, folga e feriado zeram a jornada prevista do dia. Falta desconta 1/30 do salário no contracheque."),
     rhTabela(["Dia", "Tipo", "Descrição", ""], e.ocs.map(o => [rhDt(o.data), RH_OCOR[o.tipo], o.descricao || "", h("button", { class: "btn-s", onclick: async () => { if (!confirm("Remover esta ocorrência?")) return; await ok(sb.from("rh_ocorrencias").delete().eq("id", o.id)); render(); } }, "Remover")]), [], "Nenhuma ocorrência."),
     h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" }, iD, sT, h("div", { class: "grow" }, iDs), h("button", { class: "btn-s", onclick: async () => { if (!iD.value) return toast("Escolha o dia.", true); await ok(sb.from("rh_ocorrencias").insert({ colaborador_id: c.id, data: iD.value, tipo: sT.value, descricao: iDs.value.trim() || null })); render(); } }, "Adicionar")));
-  return h("div", {}, cardPend,
+  return h("div", {}, rhCardResumo(clt, pts, ocs, bh, render), cardPend,
     h("div", { class: "card" }, h("div", { class: "row", style: "flex-wrap:wrap" }, h("h2", { class: "grow" }, "Espelho de ponto"), sC, sM), rhTabEspelho(e),
       h("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap" }, esp && esp.assin ? h("span", { class: "chip realizada" }, "Assinado por " + c.nome.split(" ")[0] + " em " + fmtDataHora(esp.assinado_em)) : h("span", { class: "chip agendada" }, passado ? "Ainda não assinado" : "Mês em andamento"),
-        esp && esp.lancado_banco && h("span", { class: "chip rosa" }, "saldo já lançado no banco"), h("div", { class: "grow" }),
+        jaLancado && h("span", { class: "chip rosa" }, "saldo já lançado no banco"), h("div", { class: "grow" }),
         h("button", { class: "btn-s", onclick: () => rhModalAjuste(c, render, true) }, "Lançar batida"), lancar,
         h("button", { onclick: async () => { try { await rhPdfEspelho(c, esp && esp.assin ? Object.assign({}, e, esp.dados || {}) : e, esp && esp.assin); } catch (er) { toast(er.message, true); } } }, "⬇ PDF"))),
     cardOc);
@@ -456,6 +515,7 @@ function rhModalCQ(c, q, render) {
     toast(status === "liberado" ? "Liberado: " + c.nome.split(" ")[0] + " já pode ver e assinar." : "Rascunho salvo."); render();
   }
   modal("Contracheque · " + c.nome + " · " + RH_TIPOCQ[q.tipo] + " · " + rhCompTxt(q.competencia), h("div", {},
+    !so && info.corrigir > 0 && h("div", { class: "warn" }, "Gerado com " + info.corrigir + " dia(s) a corrigir no ponto: confira o vale-transporte antes de liberar."),
     h("div", { class: "tw" }, h("table", {}, h("thead", {}, h("tr", {}, ["Descrição", "Referência", "Provento", "Desconto", ""].map(t => h("th", {}, t)))), tb)),
     !so && h("button", { class: "btn-s", style: "margin-top:6px", onclick: () => { itens.push({ d: "", r: "", p: 0, x: 0 }); desenha(); } }, "+ Linha"), tot,
     info.base_inss != null && h("div", { class: "small muted" }, "Base INSS " + brl(info.base_inss) + " · INSS calculado " + brl(info.inss) + " · FGTS (8%, depósito da clínica) " + brl(info.fgts) + (info.inss_empresa ? " · INSS assumido pela clínica " + brl(info.inss_empresa) : "") + " · dias com ponto: " + info.dias_trab + " · faltas: " + info.faltas),
@@ -488,13 +548,13 @@ function rhModalFerias(f, clt, render) {
 }
 async function rhAbaBanco(clt, render) {
   if (!clt.length) return h("div", { class: "card" }, vazio("Nenhum colaborador CLT ativo."));
-  const todos = await ok(sb.from("rh_banco_horas").select("*").order("data", { ascending: false }));
-  const saldo = id => todos.filter(b => b.colaborador_id === id).reduce((s, b) => s + b.minutos, 0);
+  const [pts, ocs, bh] = await rhDadosHoras(clt.map(x => x.id)), todos = bh.slice().reverse();
+  const res = Object.fromEntries(clt.map(x => [x.id, rhResumoHoras(x, pts, ocs, bh)]));
   const sC = rhSelColab(clt, render), c = clt.find(x => x.id === RH.colab), mov = todos.filter(b => b.colaborador_id === c.id);
   const iD = h("input", { type: "date", value: hojeISO() }), iH = h("input", { placeholder: "+1:30 ou -2:00", style: "width:120px" }), iM = h("input", { placeholder: "Motivo (ex.: compensação da falta de 23/11)" });
-  return h("div", {}, h("div", { class: "kpis" }, clt.map(x => rhKpi(x.nome.split(" ")[0], rhMin(saldo(x.id)), saldo(x.id) >= 0 ? "crédito" : "a compensar"))),
+  return h("div", {}, h("div", { class: "kpis" }, clt.map(x => rhKpi(x.nome.split(" ")[0], rhMin(res[x.id].banco), "fechado " + rhMin(res[x.id].lancado) + " · em aberto " + rhMin(res[x.id].aberto)))),
     h("div", { class: "card" }, h("div", { class: "row" }, h("h2", { class: "grow" }, "Movimentos"), sC),
-      rhTabela(["Data", "Horas", "Motivo", "Origem", ""], mov.map(b => [rhDt(b.data), rhMin(b.minutos), b.motivo || "", b.origem === "espelho" ? "espelho" : "manual", h("button", { class: "btn-s", onclick: async () => { if (!confirm("Remover este lançamento?")) return; await ok(sb.from("rh_banco_horas").delete().eq("id", b.id)); render(); } }, "Remover")]), [1], "Sem lançamentos."),
+      rhTabela(["Data", "Horas", "Motivo", "Origem", ""], mov.map(b => [rhDt(b.data), rhMin(b.minutos), b.motivo || "", b.origem === "espelho" ? "espelho" : "manual", h("button", { class: "btn-s", onclick: async () => { if (!confirm("Remover este lançamento?" + (b.origem === "espelho" ? " O mês volta a contar como em aberto." : ""))) return; await ok(sb.from("rh_banco_horas").delete().eq("id", b.id)); render(); } }, "Remover")]), [1], "Sem lançamentos."),
       h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" }, iD, iH, h("div", { class: "grow" }, iM), h("button", { class: "btn-s", onclick: async () => { let m; try { m = rhParseHoras(iH.value); } catch (e) { return toast(e.message, true); } if (!m) return toast("Informe as horas.", true); await ok(sb.from("rh_banco_horas").insert({ colaborador_id: c.id, data: iD.value, minutos: m, motivo: iM.value.trim() || null, origem: "manual" })); render(); } }, "Lançar")),
       h("p", { class: "small muted" }, "Pela lei, banco de horas por acordo individual escrito deve ser compensado em até 6 meses.")));
 }
