@@ -56,7 +56,7 @@
     const ini = new Date(r.inicio), fim = new Date(r.fim);
     return { id: r.id, empresaId: r.empresa_id, profissionalId: r.profissional_id, pacienteId: r.paciente_id, pacienteNome: r.paciente ? r.paciente.nome : "Paciente", data: diaDe(r.inicio), hora: hhmm(r.inicio),
       duracao: Math.max(5, Math.round((fim - ini) / 60000)), servico: r.servico ? r.servico.nome : "", servicoId: r.servico_id, valor: Number(r.valor) || 0, status: r.status,
-      pagamentos: (r.pagamentos || []).map(p => ({ id: p.id, valor: Number(p.valor), forma: p.forma, data: diaDe(p.pago_em) })), obs: r.comentario || "", modalidade: r.modalidade || "presencial", pacoteId: r.pacote_id, pacoteNum: r.pacote ? r.pacote.numero : null };
+      pagamentos: (r.pagamentos || []).map(p => ({ id: p.id, valor: Number(p.valor), forma: p.forma, data: diaDe(p.pago_em), cv: p.nsu_cv || "" })), obs: r.comentario || "", modalidade: r.modalidade || "presencial", pacoteId: r.pacote_id, pacoteNum: r.pacote ? r.pacote.numero : null };
   }
   async function carrega(force) {
     const m0 = C.anchor.slice(0, 7) + "-01", ini = monday(addDias(m0, -7)), fim = addDias(ini, 49);
@@ -66,7 +66,7 @@
     const seq = (C.seq = (C.seq || 0) + 1); C.busy = (C.busy || 0) + 1;
     try {
       const [ags, bl] = await Promise.all([
-        ok(sb.from("agendamentos").select("*,paciente:pacientes(nome),servico:servicos(nome),pacote:pacotes(numero),pagamentos(id,valor,forma,pago_em)").gte("inicio", a).lt("inicio", b).order("inicio").limit(3000)),
+        ok(sb.from("agendamentos").select("*,paciente:pacientes(nome),servico:servicos(nome),pacote:pacotes(numero),pagamentos(id,valor,forma,pago_em,nsu_cv)").gte("inicio", a).lt("inicio", b).order("inicio").limit(3000)),
         ok(sb.from("bloqueios").select("*").lt("inicio", b).gt("fim", a).limit(3000))]);
       const pk = await carregaPk(ags);
       if (seq !== C.seq) return; // já há uma busca mais nova: não sobrescreve com dado antigo
@@ -77,8 +77,8 @@
     const ids = [...new Set(ags.filter(a => a.pacote_id).map(a => a.pacote_id))], pk = {};
     for (let i = 0; i < ids.length; i += 60) {
       const ch = ids.slice(i, i + 60);
-      const [pcs, ss] = await Promise.all([ok(sb.from("pacotes").select("id,numero,tipo,sessoes_total,valor,valor_pago,vendido_em").in("id", ch)), ok(sb.from("agendamentos").select("id,pacote_id,inicio,status").in("pacote_id", ch).order("inicio").limit(2000))]);
-      pcs.forEach(p => { const st = pkStats(p.sessoes_total, ss.filter(x => x.pacote_id === p.id)); pk[p.id] = Object.assign({ numero: p.numero, tipo: p.tipo, valor: p.valor }, st); });
+      const [pcs, ss, pgs] = await Promise.all([ok(sb.from("pacotes").select("id,numero,tipo,sessoes_total,valor,valor_pago,vendido_em").in("id", ch)), ok(sb.from("agendamentos").select("id,pacote_id,inicio,status").in("pacote_id", ch).order("inicio").limit(2000)), ok(sb.from("pagamentos").select("pacote_id,valor").in("pacote_id", ch).limit(2000))]);
+      pcs.forEach(p => { const st = pkStats(p.sessoes_total, ss.filter(x => x.pacote_id === p.id)); pk[p.id] = Object.assign({ numero: p.numero, tipo: p.tipo, valor: p.valor, pago: Math.max(Number(p.valor_pago) || 0, pgs.filter(x => x.pacote_id === p.id).reduce((s, x) => s + Number(x.valor), 0)) }, st); });
     }
     return pk;
   }
@@ -326,9 +326,13 @@
   function fecha() { $("drw").classList.remove("open"); $("dscrim").classList.remove("open"); document.body.classList.remove("drawer-open"); C.modal = null; }
   const val = id => { const e = $(id); return e ? e.value.trim() : ""; };
   const opt = (v, l, sel) => '<option value="' + esc(v) + '"' + (sel ? " selected" : "") + ">" + esc(l) + "</option>";
-  const payRow = x => { x = x || {}; return '<div class="prow" data-pid="' + esc(x.id || "") + '" data-orig="' + esc(x.data || "") + '"><input class="pv" type="number" step="0.01" value="' + esc(x.valor == null ? "" : x.valor) + '" aria-label="Valor"><select class="pf" aria-label="Forma"><option value="">Forma…</option>' + Object.entries(FORMAS).map(([k, t]) => opt(k, t, x.forma === k)).join("") + '</select><input class="pd" type="date" value="' + esc(x.data || hojeISO()) + '"><button type="button" class="xbtn" data-act="paydel" aria-label="Remover">✕</button></div>'; };
-  const readPays = () => Array.from(document.querySelectorAll("#payBox .prow")).map(r => ({ id: r.dataset.pid || null, orig: r.dataset.orig || "", valor: Number(r.querySelector(".pv").value) || 0, forma: r.querySelector(".pf").value, data: r.querySelector(".pd").value || hojeISO() }));
-  function updPaySum() { const el = $("paySum"); if (!el) return; const v = Number(val("fValor")) || 0, t = readPays().reduce((a, x) => a + x.valor, 0), sd = Math.round((v - t) * 100) / 100; el.textContent = v <= 0 ? "Sem valor a cobrar." : (t <= 0 ? "Nada recebido. Saldo " + brl(v) + "." : "Recebido " + brl(t) + " de " + brl(v) + (sd > 0 ? " · saldo " + brl(sd) : (sd < 0 ? " · " + brl(-sd) + " a mais" : " · quitado"))); }
+  const payRow = x => { x = x || {}; return '<div class="prow" data-pid="' + esc(x.id || "") + '" data-orig="' + esc(x.data || "") + '"><input class="pv" type="number" step="0.01" value="' + esc(x.valor == null ? "" : x.valor) + '" aria-label="Valor"><select class="pf" aria-label="Forma"><option value="">Forma…</option>' + Object.entries(FORMAS).map(([k, t]) => opt(k, t, x.forma === k)).join("") + '</select><input class="pd" type="date" value="' + esc(x.data || hojeISO()) + '"><button type="button" class="xbtn" data-act="paydel" aria-label="Remover">✕</button><input class="pc" type="text" inputmode="numeric" placeholder="CV do comprovante do cartão" aria-label="CV do comprovante" value="' + esc(x.cv || "") + '"' + (ehCartao(x.forma) ? "" : " hidden") + ' style="grid-column:1/-1"></div>'; };
+  const readPays = () => Array.from(document.querySelectorAll("#payBox .prow")).map(r => ({ id: r.dataset.pid || null, orig: r.dataset.orig || "", valor: Number(r.querySelector(".pv").value) || 0, forma: r.querySelector(".pf").value, data: r.querySelector(".pd").value || hojeISO(), cv: ehCartao(r.querySelector(".pf").value) ? soCV(r.querySelector(".pc").value) : null }));
+  // pacote escolhido na janela (enquanto a lista carrega, vale o da consulta)
+  const pkSel = () => { const e = $("fPac"), id = e && e.options.length > 1 ? e.value : (C.modal && C.modal.pac); return (id && C.pk && C.pk[id]) || null; };
+  function updPaySum() { const el = $("paySum"); if (!el) return; const pc = pkSel();
+    if (pc) { const falta = Math.round((pc.valor - pc.pago - readPays().filter(x => !x.id).reduce((a, x) => a + x.valor, 0)) * 100) / 100; el.textContent = "Pacote #" + pc.numero + ": já pago " + brl(pc.pago) + " de " + brl(pc.valor) + (falta > 0 ? " · falta " + brl(falta) : " · quitado, não lance de novo"); return; }
+    const v = Number(val("fValor")) || 0, t = readPays().reduce((a, x) => a + x.valor, 0), sd = Math.round((v - t) * 100) / 100; el.textContent = v <= 0 ? "Sem valor a cobrar." : (t <= 0 ? "Nada recebido. Saldo " + brl(v) + "." : "Recebido " + brl(t) + " de " + brl(v) + (sd > 0 ? " · saldo " + brl(sd) : (sd < 0 ? " · " + brl(-sd) + " a mais" : " · quitado"))); }
   function conflito(selfId, pro, dd, hora, dur) {
     if (!pro || !dd || !hora) return null; const ini = toMin(hora), fim = ini + (Number(dur) || 60);
     const ign = (C.modal && C.modal.id === selfId && C.proxIds && $("fProx") && $("fProx").checked) ? C.proxIds : null;
@@ -357,11 +361,11 @@
     if (!id && !gestao && !prof) return;
     const defPro = c ? c.profissionalId : (preset.pro || profsAtivos().filter(p => visP(p.id))[0]?.id || profsAtivos()[0]?.id);
     const d = { profissionalId: defPro, pacienteId: c ? c.pacienteId : (preset.pid || ""), pacienteNome: c ? c.pacienteNome : (preset.nome || ""), data: c ? c.data : (preset.data || hojeISO()), hora: c ? c.hora : (preset.hora || "08:00"), duracao: c ? c.duracao : 60, servicoId: c ? c.servicoId : "", servico: c ? c.servico : "", valor: c ? c.valor : 0, status: c ? c.status : "agendada", pags: c ? c.pagamentos : [], obs: c ? c.obs : "", modalidade: c ? (c.modalidade || "presencial") : "presencial" };
-    C.modal = { id: id || null, pid: d.pacienteId, emp: c ? c.empresaId : null };
-    const pro0 = S.profs.find(p => p.id === d.profissionalId) || { id: d.profissionalId, nome: "Profissional" }, vv = Number(d.valor) || 0, tot = d.pags.reduce((a, x) => a + x.valor, 0), pst = vv <= 0 ? "Sem valor" : (tot >= vv ? "Paga" : (tot > 0 ? "Pagamento parcial" : "Não paga"));
+    C.modal = { id: id || null, pid: d.pacienteId, emp: c ? c.empresaId : null, pac: c ? c.pacoteId : null };
+    const pro0 = S.profs.find(p => p.id === d.profissionalId) || { id: d.profissionalId, nome: "Profissional" }, vv = Number(d.valor) || 0, tot = d.pags.reduce((a, x) => a + x.valor, 0), pkc = c && pkDe(c), pst = pkc ? (pkc.pago >= pkc.valor ? "Paga (pacote)" : (pkc.pago > 0 ? "Pacote pago em parte" : "Pacote não pago")) : (vv <= 0 ? "Sem valor" : (tot >= vv ? "Paga" : (tot > 0 ? "Pagamento parcial" : "Não paga")));
     const bloqPac = (prof && c) ? " disabled" : "", bloqPro = prof ? " disabled" : "", bloq = "";
     const servs = S.servs.filter(s => s.ativo);
-    const body = (c ? '<div class="fbanner ' + (empDoCons(c) === "Atlas" ? "a" : "e") + '">PACIENTE ' + (empDoCons(c) === "Atlas" ? "DA ATLAS" : "DA ESSÊNCIA") + "</div>" : "") + (c ? '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="chip ' + (STCHIP[d.status] || "") + '">' + esc(STATUS[d.status]) + "</span>" + (gestao ? '<span class="chip ' + (pst === "Paga" ? "ok" : (pst === "Sem valor" ? "" : "warn")) + '">' + pst + "</span>" : "") + '<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:13px">' + avatar(pro0) + esc(pro0.nome) + "</span></div>" : "") +
+    const body = (c ? '<div class="fbanner ' + (empDoCons(c) === "Atlas" ? "a" : "e") + '">PACIENTE ' + (empDoCons(c) === "Atlas" ? "DA ATLAS" : "DA ESSÊNCIA") + "</div>" : "") + (c ? '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="chip ' + (STCHIP[d.status] || "") + '">' + esc(STATUS[d.status]) + "</span>" + (gestao ? '<span class="chip ' + (pst.indexOf("Paga") === 0 && pst !== "Pagamento parcial" ? "ok" : (pst === "Sem valor" ? "" : "warn")) + '">' + pst + "</span>" : "") + '<span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:13px">' + avatar(pro0) + esc(pro0.nome) + "</span></div>" : "") +
       '<div class="sect"><h3>Paciente</h3><div class="field"><label for="fPacQ">Nome</label><input id="fPacQ" type="text" autocomplete="off" placeholder="Buscar paciente" value="' + esc(d.pacienteNome) + '"' + bloqPac + '><div class="sug" id="sug" hidden></div></div>' + (c && d.pacienteId ? '<div><a class="btn btn-ghost btn-sm" href="#/paciente/' + esc(d.pacienteId) + (prof ? "?t=prontuario" : "") + '">Ver ficha e prontuário</a></div>' : "") + "</div>" +
       '<div class="sect"><h3>Detalhes da consulta</h3>' + (c && prof && d.status === "agendada" ? '<div><button class="btn btn-ghost btn-sm" data-act="quick" data-s="confirmada">Confirmar</button></div>' : "") + (c && !prof ? '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" data-act="quick" data-s="confirmada">Confirmar</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="realizada">Marcar realizada</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="faltou">Faltou</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="cancelada_paciente">Cancelou</button><button class="btn btn-ghost btn-sm" data-act="quick" data-s="cancelada_clinica">Clínica cancelou</button></div>' : "") +
       '<div class="two"><div class="field"><label for="fPro">Profissional</label><select id="fPro"' + bloqPro + ">" + S.profs.filter(p => p.ativo).map(p => opt(p.id, p.nome, p.id === d.profissionalId)).join("") + '</select></div><div class="field"><label for="fSt">Situação</label><select id="fSt"' + (prof ? " disabled" : "") + ">" + Object.entries(STATUS).map(([k, t]) => opt(k, t, d.status === k)).join("") + "</select></div></div>" + (prof ? '<div class="note">Você pode só confirmar. Presença, falta e cancelamento são marcados pela recepção.</div>' : "") +
@@ -375,7 +379,7 @@
       '<div class="sect"><h3>Notas</h3><div class="field"><textarea id="fObs" placeholder="Adicionar notas">' + esc(d.obs) + "</textarea></div></div>" + (c && gestao ? '<div><button class="btn btn-danger btn-sm" data-act="delcons">Excluir consulta</button></div>' : "");
     $("servList").innerHTML = servs.map(s => '<option value="' + esc(s.nome) + '">').join("");
     drawer(c ? d.pacienteNome : "Nova consulta", body, '<button class="btn btn-ghost" data-act="closemodal">Fechar</button><button class="btn btn-primary" data-act="savecons" style="flex:1">' + (c ? "Salvar" : "Agendar") + "</button>");
-    if (gestao) { fillPacotes(d.pacienteId, c ? c.pacoteId : "").catch(() => {}); updPaySum(); }
+    if (gestao) { fillPacotes(d.pacienteId, c ? c.pacoteId : "").then(() => { const e = $("fPac"); if (e) e.addEventListener("change", updPaySum); updPaySum(); }).catch(() => {}); updPaySum(); }
     aviso();
     C.proxIds = new Set(); C.proxLista = [];
     if (c) sb.from("agendamentos").select("id,inicio").eq("paciente_id", c.pacienteId).eq("profissional_id", c.profissionalId).gt("inicio", new Date(toISO(c.data, c.hora)).toISOString()).in("status", ["agendada", "confirmada"]).order("inicio").limit(300).then(r => { if (!C.modal || C.modal.id !== c.id) return; C.proxLista = r.data || []; C.proxIds = new Set(C.proxLista.map(x => x.id)); const n = C.proxIds.size, sx = $("proxSect"); if (n > 0 && $("fProx")) $("fProx").addEventListener("change", aviso); if (sx && n > 0) { sx.style.display = ""; proxTxt(); } }).catch(() => {});
@@ -550,9 +554,13 @@
     const st = statusOverride || val("fSt") || "agendada";
     if (!CANC(st)) { const cf = conflito(M.id, val("fPro"), val("fData"), val("fHora"), val("fDur")); if (cf) { aviso(); return toast("Horário já ocupado para este profissional.", true); } }
     const pags = readPays().filter(x => x.valor > 0); if (pags.some(x => !x.forma)) return toast("Escolha a forma de cada pagamento.", true);
+    if (pags.some(x => !x.id && ehCartao(x.forma) && !x.cv)) return toast("Informe o CV do comprovante do cartão.", true);
     const cancProx = decideCancProx(st), c0r = M.id ? C.cons.find(x => x.id === M.id) : null, reagProx = decideReagProx(c0r, st, val("fPro"));
     let pid = M.pid, emp = M.emp;
     if (!pid) { const ex = (C.sugs || []).find(p => norm(p.nome) === norm(nome)) || await pacienteMesmoNome(nome); if (ex) { pid = ex.id; emp = ex.empresa_id; } }
+    const antigos = M.id ? C.cons.find(x => x.id === M.id).pagamentos : [], saem = new Set(antigos.filter(e => !pags.some(x => x.id === e.id)).map(e => e.id));
+    const novos = pags.filter(x => !x.id).map(x => ({ valor: x.valor, nsu_cv: x.cv, pago_em: x.data + "T12:00:00-04:00" }));
+    if (novos.length && !(await semDuplicado(pid, novos, saem))) return;
     if (!pid) {
       if (!confirm("Cadastrar “" + nome + "” como novo paciente?")) return;
       const emp0 = S.emp || (S.emps.find(e => e.codigo === "essencia") || {}).id; const np = await ok(sb.from("pacientes").insert({ nome, empresa_id: emp0 }).select().single()); pid = np.id; emp = np.empresa_id;
@@ -579,16 +587,28 @@
     else if (aid) await ok(sb.from("agendamentos").update(row).eq("id", aid)); else { const n = await ok(sb.from("agendamentos").insert(row).select("id").single()); aid = n.id; if (extra.length) msgF = await criaSerie(row, extra, val("fHora"), val("fDur")); }
     // pagamentos da sessão
     const existentes = M.id ? (C.cons.find(x => x.id === M.id).pagamentos) : [], mantidos = new Set(pags.filter(x => x.id).map(x => x.id));
-    for (const e of existentes) if (!mantidos.has(e.id)) await ok(sb.from("pagamentos").delete().eq("id", e.id));
+    for (const e of existentes) if (!mantidos.has(e.id)) await apagaPags("id", e.id);
     for (const p of pags) {
-      const base = { forma: p.forma, valor: p.valor };
+      const base = { forma: p.forma, valor: p.valor, nsu_cv: p.cv };
       if (p.id) { const upd = Object.assign({}, base); if (p.data !== p.orig) upd.pago_em = new Date(p.data + "T12:00:00-04:00").toISOString(); await ok(sb.from("pagamentos").update(upd).eq("id", p.id)); }
-      else await ok(sb.from("pagamentos").insert(Object.assign({ empresa_id: emp, paciente_id: pid, agendamento_id: aid, pago_em: new Date(p.data + "T" + (p.data === hojeISO() ? hhmm(new Date()) : "12:00") + ":00-04:00").toISOString() }, base)));
+      else await ok(sb.from("pagamentos").insert(Object.assign({ empresa_id: emp, paciente_id: pid, agendamento_id: aid, pacote_id: pacoteId, pago_em: new Date(p.data + "T" + (p.data === hojeISO() ? hhmm(new Date()) : "12:00") + ":00-04:00").toISOString() }, base)));
     }
+    const somaNova = pags.filter(x => !x.id).reduce((a, x) => a + x.valor, 0);
+    if (pacoteId && somaNova > 0) { const pc = await ok(sb.from("pacotes").select("valor_pago").eq("id", pacoteId).single()); await ok(sb.from("pacotes").update({ valor_pago: (Number(pc.valor_pago) || 0) + somaNova }).eq("id", pacoteId)); }
     C.anchor = val("fData"); toast(CANC(st) ? "Consulta cancelada: saiu do calendário e ficou registrada na ficha do paciente." + msgF : "Salvo." + msgF); fecha(); await recarrega(true);
   }
+  // apaga pagamento(s) e desconta do total pago do pacote
+  async function apagaPags(col, v) {
+    const fora = await ok(sb.from("pagamentos").delete().eq(col, v).select("pacote_id,valor")), por = {};
+    (fora || []).forEach(x => { if (x.pacote_id) por[x.pacote_id] = (por[x.pacote_id] || 0) + Number(x.valor); });
+    for (const id of Object.keys(por)) {
+      const pc = await ok(sb.from("pacotes").select("valor_pago").eq("id", id).single());
+      const resta = (await ok(sb.from("pagamentos").select("valor").eq("pacote_id", id))).reduce((a, x) => a + Number(x.valor), 0);
+      await ok(sb.from("pacotes").update({ valor_pago: Math.max(resta, (Number(pc.valor_pago) || 0) - por[id]) }).eq("id", id));
+    }
+  }
   async function excluiCons() { if (!C.modal || !C.modal.id) return; if (!confirm("Excluir esta consulta definitivamente? (Para só cancelar, use a situação.)")) return;
-    await ok(sb.from("pagamentos").delete().eq("agendamento_id", C.modal.id)); await ok(sb.from("agendamentos").delete().eq("id", C.modal.id)); toast("Consulta excluída."); fecha(); await recarrega(true); }
+    await apagaPags("agendamento_id", C.modal.id); await ok(sb.from("agendamentos").delete().eq("id", C.modal.id)); toast("Consulta excluída."); fecha(); await recarrega(true); }
 
   // ---------- bloqueios ----------
   function abreBlq(id, preset) {
@@ -685,13 +705,14 @@
     espok(el) { ok(sb.from("lista_espera").update({ atendido: true }).eq("id", el.dataset.id)).then(() => { toast("Saiu da lista de espera."); return abreEspera(); }).catch(e => toast(e.message, true)); },
     espdel(el) { if (!confirm("Excluir esta pessoa da lista de espera?")) return; ok(sb.from("lista_espera").delete().eq("id", el.dataset.id)).then(() => abreEspera()).catch(e => toast(e.message, true)); },
     closemodal() { fecha(); }, savecons() { salvaCons().catch(e => toast(e.message, true)); }, quick(el) { const s = el.dataset.s; if ($("fSt")) $("fSt").value = s; salvaCons(s).catch(e => toast(e.message, true)); },
-    payadd() { const v = Number(val("fValor")) || 0, t = readPays().reduce((a, x) => a + x.valor, 0), box = $("payBox"), tmp = document.createElement("div"); tmp.innerHTML = payRow({ valor: Math.max(0, Math.round((v - t) * 100) / 100) }); box.appendChild(tmp.firstChild); updPaySum(); },
+    payadd() { const v = Number(val("fValor")) || 0, t = readPays().reduce((a, x) => a + x.valor, 0), box = $("payBox"), tmp = document.createElement("div"), pc = pkSel(), falta = pc ? pc.valor - pc.pago - readPays().filter(x => !x.id).reduce((a, x) => a + x.valor, 0) : v - t; tmp.innerHTML = payRow({ valor: Math.max(0, Math.round(falta * 100) / 100) }); box.appendChild(tmp.firstChild); updPaySum(); },
     paydel(el) { el.closest(".prow").remove(); updPaySum(); }, delcons() { excluiCons().catch(e => toast(e.message, true)); }, saveblq() { salvaBlq().catch(e => toast(e.message, true)); },
     delblq() { if (!confirm("Excluir este bloqueio?")) return; ok(sb.from("bloqueios").delete().eq("id", C.modal.blq)).then(() => { fecha(); toast("Bloqueio excluído."); return recarrega(true); }).catch(e => toast(e.message, true)); },
     pickpat(el) { const id = el.dataset.id, p = (C.sugs || []).find(x => x.id === id); C.modal.pid = id; C.modal.emp = p ? p.empresa_id : null; $("fPacQ").value = p ? p.nome : $("fPacQ").value; $("sug").hidden = true; if (id && ehGestao()) fillPacotes(id, "").catch(() => {}); }
   };
   document.addEventListener("click", ev => { const el = ev.target.closest("[data-act]"); if (!el || (el.tagName === "INPUT" && el.type === "checkbox" && ev.type === "click" && el.dataset.act !== "agtoggle")) return; if (el.dataset.act === "agtoggle") return; const f = acoes[el.dataset.act]; if (f) f(el, ev); });
   document.addEventListener("change", ev => { const el = ev.target.closest('[data-act="agtoggle"]'); if (el) acoes.agtoggle(el); });
+  document.addEventListener("change", ev => { if (ev.target.classList && ev.target.classList.contains("pf")) { const i = ev.target.closest(".prow").querySelector(".pc"); if (i) i.hidden = !ehCartao(ev.target.value); } });
   document.addEventListener("input", ev => { if (ev.target.id === "cqIn") { C.cq = ev.target.value; pinta(); } if (ev.target.classList && (ev.target.classList.contains("pv"))) updPaySum(); });
   document.addEventListener("keydown", ev => { if (ev.key === "Escape" && C.modal) fecha(); });
 

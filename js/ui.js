@@ -36,6 +36,25 @@ const diaDe = d => new Date(d).toLocaleDateString("sv-SE", { timeZone: TZ });
 const brl = v => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 function idade(n) { if (!n) return ""; const a = new Date(n), t = new Date(); let i = t.getFullYear() - a.getFullYear(); if (t < new Date(t.getFullYear(), a.getMonth(), a.getDate())) i--; return i + " anos"; }
 const STATUS = { agendada: "Agendada", confirmada: "Confirmada", realizada: "Realizada", faltou: "Faltou", cancelada_paciente: "Cancelada (paciente)", cancelada_clinica: "Cancelada (clínica)" };
+const ehCartao = f => f === "credito" || f === "debito";
+const soCV = v => String(v || "").replace(/\s/g, "") || null;
+// Trava contra lançar o mesmo pagamento duas vezes (mesmo CV, ou mesmo paciente e valor com 1 dia de diferença).
+// Devolve false se a pessoa desistir do lançamento.
+async function semDuplicado(pid, novos, ignora) {
+  const dia = t => new Date(t).toLocaleDateString("sv-SE", { timeZone: TZ }), br = t => dia(t).split("-").reverse().join("/");
+  const cols = "id,valor,pago_em,nsu_cv,paciente:pacientes(nome)", vale = l => l.filter(x => !(ignora && ignora.has(x.id)));
+  for (let i = 0; i < novos.length; i++) {
+    const n = novos[i], d = dia(n.pago_em);
+    let achados = [];
+    if (n.nsu_cv) achados = vale(await ok(sb.from("pagamentos").select(cols).eq("nsu_cv", n.nsu_cv).limit(5)));
+    if (!achados.length && pid) achados = vale(await ok(sb.from("pagamentos").select(cols).eq("paciente_id", pid).eq("valor", n.valor).gte("pago_em", addDias(d, -1) + "T00:00:00-04:00").lte("pago_em", addDias(d, 1) + "T23:59:59-04:00").limit(5)));
+    const aqui = novos.slice(0, i).some(x => x.valor === n.valor && x.nsu_cv === n.nsu_cv && dia(x.pago_em) === d);
+    if (!achados.length && !aqui) continue;
+    const lista = achados.map(x => "• " + brl(x.valor) + " em " + br(x.pago_em) + (x.paciente ? " — " + x.paciente.nome : "") + (x.nsu_cv ? " (CV " + x.nsu_cv + ")" : "")).join("\n") || "• " + brl(n.valor) + " repetido neste mesmo lançamento";
+    if (!confirm("ATENÇÃO: este pagamento parece já estar lançado:\n" + lista + "\n\nOK = é OUTRO pagamento, pode lançar.\nCancelar = não lançar.")) return false;
+  }
+  return true;
+}
 const FORMAS = { pix: "Pix", credito: "Crédito", debito: "Débito", dinheiro: "Dinheiro", transferencia: "Transferência", boleto: "Boleto", outro: "Outro" };
 const semAcento = s => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 // nomes de paciente: espaço sobrando não pode esconder o cadastro nem gerar outro igual

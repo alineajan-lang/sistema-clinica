@@ -373,13 +373,15 @@ function pgModal(p, pcs, pend, sessId) {
   const refSel = h("select", {});
   const montaRef = () => { refSel.replaceChildren(); if (tipoRef.value === "sessao") pend.forEach(a => refSel.append(h("option", { value: a.id, selected: a.id === sessId }, fmtDataHora(a.inicio) + " — " + brl(a.valor)))); else if (tipoRef.value === "pacote") pcs.forEach(c => refSel.append(h("option", { value: c.id }, pkReais(c.valor) + " — #" + c.numero + " " + c.tipo + " · falta " + brl(c.valor - c.valor_pago)))); };
   tipoRef.addEventListener("change", () => { montaRef(); sugere(); }); montaRef();
-  const f = { v: h("input", { type: "number", step: "0.01", value: 0 }), forma: sel(Object.entries(FORMAS), "pix"), d: h("input", { type: "datetime-local", value: new Date().toLocaleString("sv-SE", { timeZone: TZ }).slice(0, 16).replace(" ", "T") }), fc: h("input", { maxlength: 4, placeholder: "últimos 4 dígitos" }), obs: h("input", {}) };
+  const f = { v: h("input", { type: "number", step: "0.01", value: 0 }), forma: sel(Object.entries(FORMAS), "pix"), d: h("input", { type: "datetime-local", value: new Date().toLocaleString("sv-SE", { timeZone: TZ }).slice(0, 16).replace(" ", "T") }), fc: h("input", { maxlength: 4, placeholder: "últimos 4 dígitos" }), cv: h("input", { inputmode: "numeric", placeholder: "no comprovante do cartão" }), obs: h("input", {}) };
   function sugere() { if (tipoRef.value === "sessao") { const a = pend.find(x => x.id === refSel.value); if (a) f.v.value = a.valor; } else if (tipoRef.value === "pacote") { const c = pcs.find(x => x.id === refSel.value); if (c) f.v.value = Math.max(0, c.valor - c.valor_pago); } }
   refSel.addEventListener("change", sugere); sugere();
-  modal("Registrar pagamento", h("div", {}, h("div", { class: "g2" }, campo("Referente a", tipoRef), campo("Qual", refSel)), h("div", { class: "g3" }, campo("Valor (R$)", f.v), campo("Forma", f.forma), campo("Data e hora", f.d)), h("div", { class: "g2" }, campo("Final do cartão", f.fc), campo("Observação", f.obs))), [{ t: "Cancelar" }, { t: "Salvar", p: true, f: async () => {
+  modal("Registrar pagamento", h("div", {}, h("div", { class: "g2" }, campo("Referente a", tipoRef), campo("Qual", refSel)), h("div", { class: "g3" }, campo("Valor (R$)", f.v), campo("Forma", f.forma), campo("Data e hora", f.d)), h("div", { class: "g3" }, campo("Final do cartão", f.fc), campo("CV (cartão)", f.cv), campo("Observação", f.obs))), [{ t: "Cancelar" }, { t: "Salvar", p: true, f: async () => {
     if (!(Number(f.v.value) > 0)) { toast("Informe o valor.", true); return false; }
-    const row = { empresa_id: p.empresa_id, paciente_id: p.id, valor: Number(f.v.value), forma: f.forma.value, pago_em: new Date(f.d.value + ":00-04:00").toISOString(), final_cartao: f.fc.value || null, observacao: f.obs.value || null };
+    const row = { empresa_id: p.empresa_id, paciente_id: p.id, valor: Number(f.v.value), forma: f.forma.value, pago_em: new Date(f.d.value + ":00-04:00").toISOString(), final_cartao: f.fc.value || null, nsu_cv: soCV(f.cv.value), observacao: f.obs.value || null };
+    if (ehCartao(row.forma) && !row.nsu_cv) { toast("Informe o CV do comprovante do cartão.", true); return false; }
     if (tipoRef.value === "sessao" && refSel.value) row.agendamento_id = refSel.value; if (tipoRef.value === "pacote" && refSel.value) row.pacote_id = refSel.value;
+    if (!(await semDuplicado(p.id, [row]))) return false;
     await ok(sb.from("pagamentos").insert(row));
     if (row.pacote_id) { const t = await ok(sb.from("pagamentos").select("valor").eq("pacote_id", row.pacote_id)); await ok(sb.from("pacotes").update({ valor_pago: t.reduce((s, x) => s + Number(x.valor), 0) }).eq("id", row.pacote_id)); }
     toast("Pagamento registrado."); rota(); } }]);
