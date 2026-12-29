@@ -4,7 +4,8 @@ window.PDFDOC = (function () {
     atlas: { nome: "Clínica Atlas", logo: "img/logo-atlas.png", logoW: 34, fundo: [246, 242, 234], tinta: [28, 30, 38], suave: [95, 97, 112], dest: [153, 125, 72], rot: [153, 125, 72], borda: [214, 206, 190], cartao: [250, 247, 240], marca: [228, 220, 200], marcaTipo: "globo",
       contato: ["Telefone (92) 98494-6232"] },
     essencia: { nome: "Clínica Essência", logo: "img/logo-essencia.png", logoW: 52, fundo: [255, 249, 237], tinta: [43, 43, 43], suave: [110, 110, 100], dest: [111, 138, 82], rot: [201, 111, 132], borda: [228, 223, 210], cartao: [255, 252, 244], marca: [236, 242, 228], marcaTipo: "folhas",
-      contato: ["Telefone (92) 98841-1244"] }
+      contato: ["Telefone (92) 98841-1244"],
+      rodape: ["Clínica Essência Saúde Integrada · CNPJ 58.522.522/0001-33", "R. Washington Luíz, nº 231, Conj. Dom Pedro I, bairro Dom Pedro I, Manaus/AM · CEP 69042-210"] }
   };
   const cache = {};
   async function binB64(url) { if (cache[url]) return cache[url]; const b = new Uint8Array(await (await fetch(url)).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return (cache[url] = btoa(s)); }
@@ -33,7 +34,7 @@ window.PDFDOC = (function () {
       fonte("Mulish", "normal", 9.5, T.suave); doc.text(T.contato[0], MR, 21, { align: "right" });
       doc.setDrawColor(T.dest[0], T.dest[1], T.dest[2]); doc.setLineWidth(0.6); doc.line(0, 40, 210, 40);
     }
-    function rodape() { doc.setDrawColor(T.borda[0], T.borda[1], T.borda[2]); doc.setLineWidth(0.3); doc.line(ML, 284, MR, 284); fonte("Mulish", "normal", 7.6, T.suave); doc.text(T.nome, 105, 289, { align: "center" }); }
+    function rodape() { doc.setDrawColor(T.borda[0], T.borda[1], T.borda[2]); doc.setLineWidth(0.3); doc.line(ML, 284, MR, 284); fonte("Mulish", "normal", 7.6, T.suave); (T.rodape || [T.nome]).forEach((l, i) => doc.text(l, 105, 288.4 + i * 3.4, { align: "center" })); }
     function novaPagina(primeira) { if (!primeira) doc.addPage(); marca(); cabecalho(); rodape(); }
     const ctrl = d.tipo === "receita" && d.ctrl, vias = ctrl ? ["1ª via · Farmácia", "2ª via · Paciente"] : [""];
     vias.forEach((via, vi) => {

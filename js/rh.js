@@ -192,7 +192,7 @@ const RHPDF = (function () {
       const pr = doc.getImageProperties(logo), lh = T.logoW * pr.height / pr.width; doc.addImage(logo, "PNG", 14, Math.max(2, (40 - lh) / 2), T.logoW, lh);
       if (T.contato) { fonte("normal", 9.5, T.suave); doc.text(T.contato, MR, 21, { align: "right" }); }
       doc.setDrawColor(...T.dest); doc.setLineWidth(0.6); doc.line(0, 40, 210, 40);
-      doc.setDrawColor(...T.borda); doc.setLineWidth(0.3); doc.line(ML, 284, MR, 284); fonte("normal", 7.6, T.suave); doc.text(T.nome, 105, 289, { align: "center" });
+      doc.setDrawColor(...T.borda); doc.setLineWidth(0.3); doc.line(ML, 284, MR, 284); fonte("normal", 7.6, T.suave); (T.rodape || [T.nome]).forEach((l, i) => doc.text(l, 105, 288.4 + i * 3.4, { align: "center" }));
     };
     cab(); let y = 52;
     const quebra = need => { if (y + need > 278) { doc.addPage(); cab(); y = 50; } };

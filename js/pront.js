@@ -185,7 +185,7 @@
     if (D.tipo === "contrato") {
       const c = D.ct || {};
       return ["CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE SAÚDE", "",
-        "CONTRATADA: " + emp + ", com sede em Manaus/AM, CNPJ [preencher], doravante denominada CLÍNICA.",
+        "CONTRATADA: " + (ctx.emp === "atlas" ? emp + ", com sede em Manaus/AM, CNPJ [preencher]" : "CLÍNICA ESSÊNCIA SAÚDE INTEGRADA LTDA, CNPJ 58.522.522/0001-33, com atendimento na R. Washington Luíz, nº 231, Conj. Dom Pedro I, bairro Dom Pedro I, Manaus/AM, CEP 69042-210") + ", doravante denominada CLÍNICA.",
         "CONTRATANTE: " + nome + cpf + ", doravante denominado(a) PACIENTE.", "",
         "Cláusula 1ª - Objeto:", "A CLÍNICA prestará ao PACIENTE o serviço de " + (c.sv || "[serviço contratado]") + ", por profissional habilitado, de forma presencial ou on-line, conforme combinado.", "",
         "Cláusula 2ª - Periodicidade e vigência:", (c.per || "[periodicidade e prazo]") + ".", "",
